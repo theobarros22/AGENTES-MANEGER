@@ -662,9 +662,183 @@ def start_worker(store, jid):
         'worker', jid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **opts)
 
 
+NVIDIA_HOST = 'integrate.api.nvidia.com'
+
+
+def nvidia_dpapi(value, protect):
+    """DPAPI binds the encrypted key to the current Windows user."""
+    if os.name != 'nt':
+        raise ValueError('O cadastro de chaves NVIDIA requer Windows.')
+    import ctypes as ct
+    from ctypes import wintypes
+
+    class Blob(ct.Structure):
+        _fields_ = [('size', wintypes.DWORD), ('data', ct.c_void_p)]
+
+    buffer = ct.create_string_buffer(value)
+    incoming = Blob(len(value), ct.cast(buffer, ct.c_void_p))
+    outgoing = Blob()
+    function = ct.windll.crypt32.CryptProtectData if protect else ct.windll.crypt32.CryptUnprotectData
+    function.argtypes = [ct.POINTER(Blob), ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p,
+                         wintypes.DWORD, ct.POINTER(Blob)]
+    free = ct.windll.kernel32.LocalFree
+    free.argtypes = [ct.c_void_p]
+    free.restype = ct.c_void_p
+    try:
+        if not function(ct.byref(incoming), None, None, None, None, 1, ct.byref(outgoing)):
+            raise ValueError('O Windows não conseguiu acessar a chave protegida.')
+        return ct.string_at(outgoing.data, outgoing.size)
+    finally:
+        ct.memset(buffer, 0, len(value))
+        if outgoing.data:
+            ct.memset(outgoing.data, 0, outgoing.size)
+            free(outgoing.data)
+
+
+def nvidia_http(secret, payload=None, timeout=12):
+    from http.client import HTTPSConnection, HTTPException
+
+    connection = HTTPSConnection(NVIDIA_HOST, timeout=timeout)
+    headers = {'Authorization': 'Bearer ' + secret, 'Accept': 'application/json'}
+    try:
+        if payload is None:
+            connection.request('GET', '/v1/models', headers=headers)
+        else:
+            headers['Content-Type'] = 'application/json'
+            connection.request('POST', '/v1/chat/completions', json.dumps(payload), headers)
+        response = connection.getresponse()
+        retry = response.getheader('Retry-After')
+        if not 200 <= response.status < 300:
+            return response.status, retry, None
+        raw = response.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError('Resposta NVIDIA excedeu o limite de tamanho.')
+        decoded = json.loads(raw)
+        if not isinstance(decoded, dict):
+            raise ValueError('Resposta NVIDIA inválida.')
+        return response.status, retry, decoded
+    except (OSError, HTTPException, UnicodeError, json.JSONDecodeError):
+        raise ValueError('Falha de comunicação com a NVIDIA. Tente novamente.') from None
+    finally:
+        connection.close()
+
+
+def nvidia_retry_delay(value):
+    from email.utils import parsedate_to_datetime
+
+    if value:
+        try:
+            seconds = int(value) if value.isascii() and value.isdecimal() and len(value) <= 12 else parsedate_to_datetime(value).timestamp() - time.time()
+            return max(1, seconds)
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+    return 60
+
+
+def nvidia_text(request, name, max_length):
+    value = request.get(name)
+    if not isinstance(value, str) or not value.strip() or len(value) > max_length:
+        raise ValueError('Confira os campos obrigatórios da NVIDIA.')
+    return value.strip()
+
+
+def nvidia_status(code):
+    if 200 <= code < 300:
+        return 'available'
+    if code == 429:
+        return 'limited'
+    if code in (401, 403):
+        return 'denied'
+    return 'error'
+
+
+def nvidia_mark(store, key_id, code, retry):
+    status = nvidia_status(code)
+    until = time.time() + nvidia_retry_delay(retry) if status == 'limited' else 0
+    with store.db() as db:
+        db.execute('UPDATE nvidia_keys SET status=?, retry_at=? WHERE id=?', (status, until, key_id))
+    return status
+
+
+def nvidia_bridge(store, request):
+    action = request['action']
+    with store.db() as db:
+        db.execute('''CREATE TABLE IF NOT EXISTS nvidia_keys (
+            id TEXT PRIMARY KEY, label TEXT NOT NULL, secret BLOB NOT NULL,
+            status TEXT NOT NULL DEFAULT 'untested', retry_at REAL NOT NULL DEFAULT 0)''')
+        if action == 'nvidia_list':
+            return [dict(row) for row in db.execute('SELECT id,label,status,retry_at FROM nvidia_keys ORDER BY rowid')]
+        if action == 'nvidia_add':
+            label = nvidia_text(request, 'label', 80)
+            key = nvidia_text(request, 'key', 512)
+            if not re.fullmatch(r'nvapi-[A-Za-z0-9_-]+', key):
+                raise ValueError('Informe uma chave de API NVIDIA válida (nvapi-…).')
+            secret = nvidia_dpapi(key.encode('ascii'), True)
+            db.execute('INSERT INTO nvidia_keys(id,label,secret) VALUES (?,?,?)', (uuid.uuid4().hex, label, secret))
+            return {'saved': True}
+        if action in ('nvidia_test', 'nvidia_remove'):
+            key_id = nvidia_text(request, 'id', 64)
+            if action == 'nvidia_remove':
+                db.execute('DELETE FROM nvidia_keys WHERE id=?', (key_id,))
+                return {'removed': True}
+            key = db.execute('SELECT * FROM nvidia_keys WHERE id=?', (key_id,)).fetchone()
+            if key is None:
+                raise ValueError('Chave NVIDIA não encontrada.')
+        elif action == 'nvidia_run':
+            model = nvidia_text(request, 'model', 160)
+            if not re.fullmatch(r'[A-Za-z0-9_./:-]+', model):
+                raise ValueError('Informe o identificador do modelo NVIDIA.')
+            prompt = nvidia_text(request, 'prompt', 20_000)
+            keys = db.execute(
+                "SELECT * FROM nvidia_keys WHERE retry_at <= ? AND status != 'denied' ORDER BY rowid",
+                (time.time(),)).fetchall()
+        else:
+            raise ValueError('Ação NVIDIA não suportada.')
+
+    if action == 'nvidia_test':
+        secret = nvidia_dpapi(key['secret'], False).decode('ascii')
+        code, retry, result = nvidia_http(secret)
+        status = nvidia_mark(store, key['id'], code, retry)
+        catalog = (result or {}).get('data', [])
+        if not isinstance(catalog, list):
+            raise ValueError('Catálogo de modelos NVIDIA inválido.')
+        models = [item['id'] for item in catalog
+                  if isinstance(item, dict) and isinstance(item.get('id'), str)]
+        return {'status': status, 'models': models}
+
+    deadline = time.monotonic() + 45
+    payload = {'model': model, 'messages': [{'role': 'user', 'content': prompt}], 'stream': False}
+    switches = 0
+    for candidate in keys:
+        remaining = deadline - time.monotonic()
+        if remaining < 1:
+            raise ValueError('Tempo máximo de tentativa atingido.')
+        secret = nvidia_dpapi(candidate['secret'], False).decode('ascii')
+        code, retry, result = nvidia_http(secret, payload, timeout=min(remaining, 12))
+        status = nvidia_mark(store, candidate['id'], code, retry)
+        if status == 'limited':
+            switches += 1
+            continue
+        if status == 'denied':
+            raise ValueError('A NVIDIA recusou a chave ou o acesso ao modelo. Teste a conexão.')
+        if status != 'available':
+            raise ValueError(f'A NVIDIA recusou a solicitação (HTTP {code}).')
+        choices = result.get('choices')
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise ValueError('A NVIDIA não retornou uma resposta do modelo.')
+        message = choices[0].get('message')
+        answer = message.get('content') if isinstance(message, dict) else None
+        if not isinstance(answer, str):
+            raise ValueError('A NVIDIA não retornou conteúdo textual.')
+        return {'model': model, 'label': candidate['label'], 'switches': switches, 'output': answer}
+    raise ValueError('Nenhuma chave NVIDIA disponível agora. Confira os limites e as conexões.')
+
+
 def bridge(store, request):
     """Allowlisted JSON boundary used by Tauri and the authenticated headless admin API."""
     action = request.get('action')
+    if isinstance(action, str) and action.startswith('nvidia_'):
+        return nvidia_bridge(store, request)
     if action == 'snapshot':
         jobs = [{k: v for k, v in j.items() if k not in ('prompt', 'output')}
             for j in store.jobs()]

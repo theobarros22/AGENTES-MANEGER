@@ -4,6 +4,8 @@ Fork pessoal de Antigravity Tools. A seção **Agentes**, integrada à interface
 
 A seção Agentes não troca a autenticação de aplicativos já abertos. Login e validação real entre assinaturas exigem intervenção do titular. Credenciais e dados das contas ficam somente no computador. Licença e créditos da base original preservados abaixo.
 
+**Desenvolvimento e continuidade.** Consulte o [guia de contribuição](docs/GUIA-DE-CONTRIBUICAO.md) para encontrar os fluxos do dashboard, dos perfis nativos e da integração NVIDIA, com instruções de compilação, testes e estado dos PRs.
+
 ---
 
 

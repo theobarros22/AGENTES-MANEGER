@@ -1,3 +1,4 @@
+import AgentAccountsOverview from '../components/dashboard/AgentAccountsOverview';
 import { motion } from 'framer-motion';
 import {
     Activity,
@@ -423,6 +424,8 @@ function Dashboard() {
                 </div>
 
                 {/* 顶栏控制条：左侧快捷控制胶囊，右侧纯粹通透的 KPI 指标 */}
+                <AgentAccountsOverview accounts={accounts} currentId={currentAccount?.id} />
+
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-1 py-0.5">
                     {/* 左上角控制胶囊组 */}
                     <div className="flex flex-wrap items-center gap-2 select-none">

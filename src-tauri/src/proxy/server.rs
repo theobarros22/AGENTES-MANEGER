@@ -7413,6 +7413,11 @@ async fn admin_native_agents(
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let payload = payload.get("payload").cloned().unwrap_or(payload);
+    if payload["action"].as_str().is_some_and(|action| action.starts_with("nvidia_")) {
+        return Err((StatusCode::FORBIDDEN, Json(serde_json::json!({
+            "error": "As chaves NVIDIA são gerenciadas no aplicativo do Windows."
+        }))));
+    }
     crate::modules::native_agents::execute(payload)
         .await
         .map(Json)
