@@ -29,6 +29,20 @@ Por padrão: `%LOCALAPPDATA%\AGENTES-MANEGER\data` no Windows. Os perfis usam di
 
 A ponte Rust incorpora `manager.py` no executável e o extrai para um arquivo de código com nome derivado de hash. A comunicação usa JSON via stdin/stdout, com ações permitidas explicitamente e resposta limitada por timeout. A interface web usa a mesma ponte na rota administrativa autenticada `POST /api/native-agents`. Em servidor sem interface gráfica, faça o login pela CLI do módulo no próprio servidor.
 
+## NVIDIA no Windows
+
+Abra **Agentes → APIs NVIDIA**. Em **Executar com NVIDIA**, informe o identificador completo do modelo, preencha **Tarefa** e marque **Mostrar raciocínio quando o modelo disponibilizar** para acompanhar esse texto durante a geração. A seção **Resposta** aparece conforme chegam trechos da resposta. A disponibilidade do raciocínio depende dos eventos enviados pelo modelo.
+
+**Testar conexão** consulta o catálogo (`GET /v1/models`). Uma chave conectada e um modelo listado confirmam o acesso ao catálogo. A geração usa outra rota (`POST /v1/chat/completions`) e depende da disponibilidade do modelo naquele momento. A troca automática é acionada por HTTP `429` e usa o mesmo modelo. Diante de HTTP `503`, a execução encerra e mostra o erro.
+
+### Diagnóstico do Kimi K3.1 Pro em 10/12/2026
+
+- O aplicativo instalado enviou uma tarefa curta com `moonshotai/kimi-k3.1-pro` e o raciocínio ativado. A NVIDIA retornou HTTP `503` após cerca de 16 segundos, antes de enviar conteúdo em streaming.
+- Com a mesma credencial, uma consulta direta ao catálogo retornou HTTP `200` e incluiu o identificador exato do Kimi. Uma única geração direta com `stream: true`, `reasoning_effort: low` e `max_tokens: 256` retornou HTTP `503` após cerca de 15 segundos. O corpo retornado continha indicação de sobrecarga.
+- A falha foi reproduzida fora do aplicativo, na chamada de geração da NVIDIA. O streaming em tempo real do Kimi ficou pendente de uma geração bem-sucedida. Para confirmá-lo, execute uma tarefa curta e observe a chegada de **Raciocínio** e **Resposta** antes do resumo final. Nenhum esgotamento de cota foi provocado.
+
+Referências oficiais: [API do Kimi K3.1 Pro](https://build.nvidia.com/moonshotai/kimi-k3_1-pro/apireference) e [tratamento de HTTP 429 e 503 no NVIDIA Build](https://docs.nvidia.com/aiq-blueprint/latest/resources/troubleshooting.html#nemotron-hosted-endpoint-availability).
+
 ## CLI e testes
 
 ```powershell
