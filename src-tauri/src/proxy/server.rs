@@ -7444,5 +7444,10 @@ async fn admin_native_agents(
     crate::modules::native_agents::execute(payload)
         .await
         .map(Json)
-        .map_err(|error| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": error}))))
+        .map_err(|error| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": error})),
+            )
+        })
 }

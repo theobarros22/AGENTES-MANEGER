@@ -1,4 +1,3 @@
-pub mod native_agents;
 pub mod account;
 pub mod account_service;
 pub mod auto_refresh;
@@ -18,6 +17,7 @@ pub mod log_bridge;
 pub mod logger;
 pub mod memory_stats;
 pub mod migration;
+pub mod native_agents;
 pub mod oauth;
 pub mod oauth_server;
 pub mod probe;

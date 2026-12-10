@@ -915,10 +915,8 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
 
             let mut menu_lines = Vec::new();
             let mut user_text = format!("{}: {}", texts.current, texts.no_account);
-            let mut tooltip_text = format!(
-                "AGENTES MANEGER\n{}: {}",
-                texts.current, texts.no_account
-            );
+            let mut tooltip_text =
+                format!("AGENTES MANEGER\n{}: {}", texts.current, texts.no_account);
             #[allow(unused_mut)]
             let mut macos_title: Option<String> = None;
 
@@ -937,10 +935,8 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
                         if q.is_forbidden {
                             let forbidden_msg = format!("🚫 {}", texts.forbidden);
                             menu_lines.push(forbidden_msg.clone());
-                            tooltip_text = format!(
-                                "AGENTES MANEGER ({})\n{}",
-                                email_display, forbidden_msg
-                            );
+                            tooltip_text =
+                                format!("AGENTES MANEGER ({})\n{}", email_display, forbidden_msg);
                             macos_title = Some("🚫".to_string());
                         } else {
                             let key_quotas = extract_key_quotas_from_data(&q);
@@ -981,10 +977,8 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
                                 tooltip_parts.join(" | ")
                             };
 
-                            tooltip_text = format!(
-                                "AGENTES MANEGER ({})\n{}",
-                                email_display, quota_summary
-                            );
+                            tooltip_text =
+                                format!("AGENTES MANEGER ({})\n{}", email_display, quota_summary);
 
                             // macOS menu bar title (concise for status bar space)
                             macos_title = match (key_quotas.claude, gemini_headline) {
