@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Bot, LogIn, Play, RefreshCw, Square, UserPlus } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-dialog';
+import { useNavigate } from 'react-router-dom';
 import { request } from '../utils/request';
 import { isTauri } from '../utils/env';
 
@@ -17,6 +18,7 @@ const field = 'w-full px-3 py-2.5 rounded-xl border border-gray-400 dark:border-
 const secondary = 'inline-flex items-center justify-center gap-2 px-3 py-2 min-h-10 rounded-xl border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-base-200 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 focus-visible:outline-offset-2';
 
 export default function NativeAgents() {
+  const navigate = useNavigate();
   const [provider, setProvider] = useState<Provider>('claude');
   const [snapshot, setSnapshot] = useState<Snapshot>({ profiles: [], jobs: [] });
   const [label, setLabel] = useState('');
@@ -99,11 +101,12 @@ export default function NativeAgents() {
         <div className="p-3 rounded-2xl bg-blue-500/10 text-blue-600 dark:text-blue-400"><Bot aria-hidden="true" size={26} /></div>
         <div><h1 className="text-2xl font-bold">Agentes</h1><p className="text-gray-600 dark:text-gray-400 mt-1">Suas contas Claude e ChatGPT, com os clientes e modelos originais.</p></div>
       </header>
-      <fieldset className="flex flex-wrap gap-3"><legend className="text-sm font-medium mb-2">Serviço</legend>
+      <fieldset className="flex flex-wrap gap-3"><legend className="text-sm font-medium mb-2">Escolha o serviço desta tarefa</legend>
         {(['claude', 'codex'] as const).map(p => <label key={p} htmlFor={`service-${p}`} className={`${secondary} cursor-pointer ${provider === p ? 'bg-blue-500/10 border-blue-500' : ''}`}>
           <input id={`service-${p}`} type="radio" name="native-service" value={p} checked={provider === p} onChange={() => {
             setProvider(p); setModel(p === 'claude' ? 'sonnet' : ''); setSelected(''); setJob(null);
           }} />{serviceName(p)}</label>)}
+        <button type="button" className={secondary} onClick={() => navigate('/api-providers')}>APIs NVIDIA</button>
       </fieldset>
       {error && <div ref={errorBox} tabIndex={-1} role="alert" className="rounded-xl border border-red-400 bg-red-500/10 text-red-800 dark:text-red-200 p-4">{error}</div>}
       <p role="status" className="text-sm text-blue-700 dark:text-blue-300 min-h-5">{notice}</p>
