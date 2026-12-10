@@ -1,12 +1,12 @@
 //! Native CLI supervision is isolated from the API proxy/model router.
 use serde_json::Value;
 use std::process::Stdio;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 const SUPERVISOR: &str = include_str!("../../../native_agents/manager.py");
 static RUNTIME_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub async fn execute(payload: Value) -> Result<Value, String> {
+fn local_runtime() -> Result<(std::path::PathBuf, std::ffi::OsString), String> {
     let root = dirs::data_local_dir()
         .ok_or("Diretório local indisponível")?
         .join("AGENTES-MANEGER");
@@ -17,18 +17,27 @@ pub async fn execute(payload: Value) -> Result<Value, String> {
             "python3".into()
         }
     });
+    Ok((root, python))
+}
+
+pub async fn execute(payload: Value) -> Result<Value, String> {
+    let (root, python) = local_runtime()?;
     execute_at(payload, root, python).await
 }
 
-async fn execute_at(
-    payload: Value,
-    root: std::path::PathBuf,
-    python: std::ffi::OsString,
-) -> Result<Value, String> {
+fn encode_payload(payload: Value) -> Result<Vec<u8>, String> {
     let input = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
     if input.len() > 150_000 {
         return Err("Solicitação excede 150 KB".into());
     }
+    Ok(input)
+}
+
+async fn spawn_bridge(
+    root: std::path::PathBuf,
+    python: std::ffi::OsString,
+    stream: bool,
+) -> Result<tokio::process::Child, String> {
     let runtime = root.join("runtime");
     tokio::fs::create_dir_all(&runtime)
         .await
@@ -53,16 +62,23 @@ async fn execute_at(
         .arg(&script)
         .arg("--data")
         .arg(root.join("data"))
-        .arg("bridge")
+        .arg(if stream { "bridge-stream" } else { "bridge" })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(if stream { Stdio::null() } else { Stdio::piped() })
         .kill_on_drop(true);
     #[cfg(target_os = "windows")]
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW; native login opens its own console.
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("Python 3.11+ necessário: {e}"))?;
+    command.spawn().map_err(|e| format!("Python 3.11+ necessário: {e}"))
+}
+
+async fn execute_at(
+    payload: Value,
+    root: std::path::PathBuf,
+    python: std::ffi::OsString,
+) -> Result<Value, String> {
+    let input = encode_payload(payload)?;
+    let mut child = spawn_bridge(root, python, false).await?;
     let mut stdin = child
         .stdin
         .take()
@@ -80,6 +96,10 @@ async fn execute_at(
     }
     let reply: Value = serde_json::from_slice(&output.stdout)
         .map_err(|_| "Resposta inválida do supervisor".to_string())?;
+    decode_reply(reply)
+}
+
+fn decode_reply(reply: Value) -> Result<Value, String> {
     if reply["ok"].as_bool() != Some(true) {
         return Err(reply["error"]
             .as_str()
@@ -92,6 +112,43 @@ async fn execute_at(
 #[tauri::command]
 pub async fn native_agents_command(payload: Value) -> Result<Value, String> {
     execute(payload).await
+}
+
+#[tauri::command]
+pub async fn native_agents_stream(
+    payload: Value,
+    on_chunk: tauri::ipc::Channel<Value>,
+) -> Result<Value, String> {
+    if payload["action"].as_str() != Some("nvidia_run") {
+        return Err("Ação de streaming não suportada.".into());
+    }
+    let input = encode_payload(payload)?;
+    let (root, python) = local_runtime()?;
+    let mut child = spawn_bridge(root, python, true).await?;
+    let mut stdin = child.stdin.take().ok_or("Entrada do supervisor indisponível")?;
+    let stdout = child.stdout.take().ok_or("Saída do supervisor indisponível")?;
+    let operation = async {
+        stdin.write_all(&input).await.map_err(|e| e.to_string())?;
+        drop(stdin);
+        let mut lines = BufReader::new(stdout).lines();
+        let mut reply = None;
+        while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+            let event: Value = serde_json::from_str(&line)
+                .map_err(|_| "Resposta inválida do supervisor".to_string())?;
+            if event["ok"].is_boolean() {
+                reply = Some(event);
+                break;
+            }
+            on_chunk.send(event).map_err(|_| "Canal de streaming fechado".to_string())?;
+        }
+        if !child.wait().await.map_err(|e| e.to_string())?.success() {
+            return Err("A transmissão foi interrompida pelo supervisor.".into());
+        }
+        decode_reply(reply.ok_or("O supervisor encerrou a transmissão sem confirmação.")?)
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(300), operation)
+        .await
+        .map_err(|_| "A transmissão excedeu cinco minutos".to_string())?
 }
 
 #[cfg(test)]

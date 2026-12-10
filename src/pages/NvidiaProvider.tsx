@@ -1,10 +1,11 @@
 import { type FormEvent, useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { Link } from 'react-router-dom';
 import { isTauri } from '../utils/env';
 
 type Credential = { id: string; label: string; status: string; retry_at: number };
-type Result = { model: string; label: string; switches: number; output: string };
+type Result = { model: string; label: string; switches: number };
+type Chunk = { kind: 'answer' | 'reasoning'; text: string };
 const call = <T,>(action: string, fields = {}) =>
     invoke<T>('native_agents_command', { payload: { action, ...fields } });
 const statusText: Record<string, string> = {
@@ -18,6 +19,9 @@ export default function NvidiaProvider() {
     const [models, setModels] = useState<string[]>([]);
     const [model, setModel] = useState('');
     const [output, setOutput] = useState<Result>();
+    const [showReasoning, setShowReasoning] = useState(false);
+    const [answer, setAnswer] = useState('');
+    const [reasoning, setReasoning] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
@@ -66,7 +70,19 @@ export default function NvidiaProvider() {
         event.preventDefault();
         const prompt = new FormData(event.currentTarget).get('prompt');
         setOutput(undefined);
-        void perform(async () => setOutput(await call<Result>('nvidia_run', { model, prompt })));
+        setAnswer('');
+        setReasoning('');
+        void perform(async () => {
+            const onChunk = new Channel<Chunk>();
+            onChunk.onmessage = ({ kind, text }) => {
+                if (kind === 'answer') setAnswer(previous => previous + text);
+                if (kind === 'reasoning') setReasoning(previous => previous + text);
+            };
+            setOutput(await invoke<Result>('native_agents_stream', {
+                payload: { action: 'nvidia_run', model, prompt, show_reasoning: showReasoning },
+                onChunk,
+            }));
+        });
     };
 
     return (
@@ -121,13 +137,23 @@ export default function NvidiaProvider() {
                                 <label className="grid gap-1 text-sm">Modelo NVIDIA<input className={input} name="model" value={model} onChange={event => setModel(event.target.value)} list="nvidia-models" maxLength={160} spellCheck={false} required /></label>
                                 <datalist id="nvidia-models">{models.map(id => <option key={id} value={id} />)}</datalist>
                                 <label className="grid gap-1 text-sm">Tarefa<textarea className="textarea textarea-bordered w-full" name="prompt" maxLength={20000} rows={4} required /></label>
+                                <label className="flex items-center gap-2 text-sm">
+                                    <input type="checkbox" className="checkbox checkbox-sm" checked={showReasoning}
+                                        onChange={event => setShowReasoning(event.target.checked)} />
+                                    Mostrar raciocínio quando o modelo disponibilizar
+                                </label>
                                 <button type="submit" className="btn btn-primary">Executar com troca automática</button>
                             </fieldset>
                         </form>
-                        {output && <div>
-                            <p className="text-sm">{output.model} · {output.label} · {output.switches} troca(s)</p>
-                            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-base-200 p-3 text-sm">{output.output}</pre>
-                        </div>}
+                        {output && <p className="text-sm">{output.model} · {output.label} · {output.switches} troca(s)</p>}
+                        {showReasoning && reasoning && <details open>
+                            <summary>Raciocínio disponibilizado pela NVIDIA</summary>
+                            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-base-200 p-3 text-sm">{reasoning}</pre>
+                        </details>}
+                        {answer && <section aria-label="Resposta">
+                            <h3 className="font-medium">Resposta</h3>
+                            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-base-200 p-3 text-sm">{answer}</pre>
+                        </section>}
                     </section>
                 </>
             )}

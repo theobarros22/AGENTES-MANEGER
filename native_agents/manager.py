@@ -695,11 +695,46 @@ def nvidia_dpapi(value, protect):
             free(outgoing.data)
 
 
-def nvidia_http(secret, payload=None, timeout=12):
+def nvidia_sse(response, emit, show_reasoning):
+    pending = []
+    size = 0
+    while raw := response.readline(MAX_OUTPUT + 1):
+        size += len(raw)
+        if size > 4 * MAX_OUTPUT:
+            raise ValueError('A resposta NVIDIA excedeu o tamanho permitido.')
+        line = raw.decode('utf-8').rstrip('\r\n')
+        if line.startswith('data:'):
+            field = line[5:]
+            pending.append(field.removeprefix(' '))
+        elif not line and pending:
+            data = '\n'.join(pending)
+            pending.clear()
+            if data == '[DONE]':
+                return
+            chunk = json.loads(data)
+            if not isinstance(chunk, dict) or chunk.get('error'):
+                raise ValueError('A NVIDIA interrompeu a resposta em andamento.')
+            for item in chunk.get('choices') or []:
+                if item.get('index', 0) != 0:
+                    continue
+                delta = item.get('delta') or {}
+                reasoning = delta.get('reasoning_content')
+                content = delta.get('content')
+                if show_reasoning and isinstance(reasoning, str) and reasoning:
+                    emit({'kind': 'reasoning', 'text': reasoning})
+                if isinstance(content, str) and content:
+                    emit({'kind': 'answer', 'text': content})
+    raise ValueError('A transmissão NVIDIA terminou antes da confirmação de conclusão.')
+
+
+def nvidia_http(secret, payload=None, timeout=12, consume_stream=None):
     from http.client import HTTPSConnection, HTTPException
 
     connection = HTTPSConnection(NVIDIA_HOST, timeout=timeout)
-    headers = {'Authorization': 'Bearer ' + secret, 'Accept': 'application/json'}
+    headers = {
+        'Authorization': 'Bearer ' + secret,
+        'Accept': 'text/event-stream' if consume_stream is not None else 'application/json',
+    }
     try:
         if payload is None:
             connection.request('GET', '/v1/models', headers=headers)
@@ -709,6 +744,11 @@ def nvidia_http(secret, payload=None, timeout=12):
         response = connection.getresponse()
         retry = response.getheader('Retry-After')
         if not 200 <= response.status < 300:
+            return response.status, retry, None
+        if consume_stream is not None:
+            if response.headers.get_content_type() != 'text/event-stream':
+                raise ValueError('A NVIDIA não retornou uma transmissão SSE.')
+            consume_stream(response)
             return response.status, retry, None
         raw = response.read(2_000_001)
         if len(raw) > 2_000_000:
@@ -760,7 +800,7 @@ def nvidia_mark(store, key_id, code, retry):
     return status
 
 
-def nvidia_bridge(store, request):
+def nvidia_bridge(store, request, emit=None):
     action = request['action']
     with store.db() as db:
         db.execute('''CREATE TABLE IF NOT EXISTS nvidia_keys (
@@ -806,15 +846,27 @@ def nvidia_bridge(store, request):
                   if isinstance(item, dict) and isinstance(item.get('id'), str)]
         return {'status': status, 'models': models}
 
-    deadline = time.monotonic() + 45
-    payload = {'model': model, 'messages': [{'role': 'user', 'content': prompt}], 'stream': False}
+    deadline = time.monotonic() + (240 if emit is not None else 45)
+    show_reasoning = request.get('show_reasoning', False)
+    if not isinstance(show_reasoning, bool):
+        raise ValueError('Opção de raciocínio inválida.')
+    payload = {'model': model, 'messages': [{'role': 'user', 'content': prompt}], 'stream': emit is not None}
+    # Nemotron exposes a template switch. Other models can still emit reasoning
+    # through SSE using their provider defaults, which the UI can show or hide.
+    if emit is not None and model.startswith('nvidia/nemotron-3-'):
+        payload['chat_template_kwargs'] = {'enable_thinking': show_reasoning}
     switches = 0
     for candidate in keys:
         remaining = deadline - time.monotonic()
         if remaining < 1:
             raise ValueError('Tempo máximo de tentativa atingido.')
         secret = nvidia_dpapi(candidate['secret'], False).decode('ascii')
-        code, retry, result = nvidia_http(secret, payload, timeout=min(remaining, 12))
+        if emit is None:
+            code, retry, result = nvidia_http(secret, payload, timeout=min(remaining, 12))
+        else:
+            code, retry, result = nvidia_http(
+                secret, payload, timeout=min(remaining, 60),
+                consume_stream=lambda response: nvidia_sse(response, emit, show_reasoning))
         status = nvidia_mark(store, candidate['id'], code, retry)
         if status == 'limited':
             switches += 1
@@ -823,6 +875,8 @@ def nvidia_bridge(store, request):
             raise ValueError('A NVIDIA recusou a chave ou o acesso ao modelo. Teste a conexão.')
         if status != 'available':
             raise ValueError(f'A NVIDIA recusou a solicitação (HTTP {code}).')
+        if emit is not None:
+            return {'model': model, 'label': candidate['label'], 'switches': switches}
         choices = result.get('choices')
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise ValueError('A NVIDIA não retornou uma resposta do modelo.')
@@ -880,6 +934,7 @@ def main():
     parser.add_argument('--data', type=Path)
     sub = parser.add_subparsers(dest='action')
     sub.add_parser('bridge')
+    sub.add_parser('bridge-stream')
     sub.add_parser('profiles')
     p = sub.add_parser('add'); p.add_argument('provider', choices=PROVIDERS); p.add_argument('label')
     for action in ('login', 'auth-status', 'enable', 'disable', 'retry', 'cancel', 'status', 'worker'):
@@ -891,7 +946,10 @@ def main():
     store = Store(args.data)
     store.reconcile()
     action = args.action or 'profiles'
-    if action == 'bridge':
+    if action in ('bridge', 'bridge-stream'):
+        def emit(event):
+            print(json.dumps(event, ensure_ascii=True), flush=True)
+
         try:
             content = sys.stdin.buffer.read(150_001)
             if len(content) > 150_000:
@@ -899,10 +957,15 @@ def main():
             payload = json.loads(content.decode('utf-8'))
             if not isinstance(payload, dict):
                 raise ValueError('Solicitação inválida')
-            value = bridge(store, payload)
-            print(json.dumps({'ok': True, 'value': value}, ensure_ascii=True))
+            if action == 'bridge-stream':
+                if payload.get('action') != 'nvidia_run':
+                    raise ValueError('Ação de streaming não suportada.')
+                value = nvidia_bridge(store, payload, emit=emit)
+            else:
+                value = bridge(store, payload)
+            emit({'ok': True, 'value': value})
         except Exception as exc:
-            print(json.dumps({'ok': False, 'error': safe_text(str(exc))}, ensure_ascii=True))
+            emit({'ok': False, 'error': safe_text(str(exc))})
     elif action == 'profiles':
         print(json.dumps(store.profiles(), ensure_ascii=False, indent=2))
     elif action == 'add':

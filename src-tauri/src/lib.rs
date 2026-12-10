@@ -939,6 +939,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             modules::native_agents::native_agents_command,
+            modules::native_agents::native_agents_stream,
             greet,
             // Account management commands
             commands::list_accounts,

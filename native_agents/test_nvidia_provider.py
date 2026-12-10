@@ -1,3 +1,4 @@
+import io
 import os
 import tempfile
 import unittest
@@ -49,6 +50,50 @@ class NvidiaProviderTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         self.call('run', model='nvidia/example', prompt='hello')
                     transport.assert_called_once()
+
+
+    def test_stream_retries_before_output_with_same_model_and_thinking(self):
+        selected = 'nvidia/nemotron-3-ultra-550b-a55b'
+        events = []
+
+        def transport(key, body, *, consume_stream, **_):
+            self.assertEqual(body['model'], selected)
+            self.assertEqual(body['chat_template_kwargs'], {'enable_thinking': True})
+            self.assertTrue(body['stream'])
+            if key == 'nvapi-primary':
+                return 429, '60', None
+            consume_stream(io.BytesIO(
+                b': heartbeat\r\n\r\n'
+                b'data: {"choices":[]}\n\n'
+                b'data: {"choices":[{"index":0,\n'
+                b'data: "delta":{"reasoning_content":"notes"}}]}\n\n'
+                b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
+                b'data: [DONE]\n\n'))
+            return 200, None, None
+
+        with patch.object(manager, 'nvidia_http', side_effect=transport) as request:
+            result = manager.nvidia_bridge(self.store, {
+                'action': 'nvidia_run', 'model': selected, 'prompt': 'hello', 'show_reasoning': True,
+            }, emit=events.append)
+        self.assertEqual(result, {'model': selected, 'label': 'secondary', 'switches': 1})
+        self.assertEqual([call.args[0] for call in request.call_args_list], ['nvapi-primary', 'nvapi-secondary'])
+        self.assertEqual(events, [{'kind': 'reasoning', 'text': 'notes'}, {'kind': 'answer', 'text': 'answer'}])
+
+    def test_interrupted_stream_keeps_partial_answer_and_never_retries(self):
+        events = []
+
+        def transport(_, body, *, consume_stream, **kwargs):
+            self.assertEqual(body['chat_template_kwargs'], {'enable_thinking': False})
+            consume_stream(io.BytesIO(
+                b'data: {"choices":[{"delta":{"reasoning_content":"hidden","content":"partial"}}]}\n\n'))
+
+        with patch.object(manager, 'nvidia_http', side_effect=transport) as request:
+            with self.assertRaisesRegex(ValueError, 'antes da confirmação'):
+                manager.nvidia_bridge(self.store, {
+                    'action': 'nvidia_run', 'model': 'nvidia/nemotron-3-example', 'prompt': 'hello',
+                }, emit=events.append)
+        request.assert_called_once()
+        self.assertEqual(events, [{'kind': 'answer', 'text': 'partial'}])
 
 
 @unittest.skipUnless(os.name == 'nt', 'requires Windows DPAPI')

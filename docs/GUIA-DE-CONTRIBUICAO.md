@@ -31,11 +31,11 @@ Troque o caminho do NASM pelo instalado na sua máquina. Alterações apenas vis
 
 ## Testar a NVIDIA
 
-No dashboard, abra **Provedores de API**, cadastre uma chave NVIDIA e escolha **Testar conexão**. O teste consulta `GET /v1/models`. Para testar inferência, escolha um modelo e execute uma tarefa curta. O resultado mostra o modelo, o nome da chave que respondeu e a quantidade de trocas.
+No dashboard, abra **Provedores de API**, cadastre uma chave NVIDIA e escolha **Testar conexão**. O teste consulta `GET /v1/models`. Para testar inferência, escolha um modelo e execute uma tarefa curta. A resposta aparece conforme chega. Selecione **Mostrar raciocínio quando o modelo disponibilizar** para exibir o campo `reasoning_content` em uma área própria. Ao concluir, o painel mostra o modelo, o nome da chave que respondeu e a quantidade de trocas.
 
-O supervisor chama `POST /v1/chat/completions` no host oficial `integrate.api.nvidia.com`. Quando recebe HTTP 429, respeita `Retry-After` quando disponível ou pausa a chave por 60 segundos. A tentativa seguinte usa a próxima chave disponível e reaproveita o mesmo identificador do modelo. Falhas de autenticação, de rede e outras respostas HTTP encerram a tentativa. Um 429 também pode refletir saturação compartilhada da NVIDIA, caso em que trocar de chave pode não resolver.
+O supervisor chama `POST /v1/chat/completions` no host oficial `integrate.api.nvidia.com`. Quando recebe HTTP 429, respeita `Retry-After` quando disponível ou pausa a chave por 60 segundos. A tentativa seguinte usa a próxima chave disponível e reaproveita o mesmo identificador do modelo. Falhas de autenticação, de rede e outras respostas HTTP encerram a tentativa. Se a transmissão for interrompida, o painel mantém o texto parcial. O gerenciador não reenvia uma resposta já iniciada. Um 429 também pode refletir saturação compartilhada da NVIDIA, caso em que trocar de chave pode não resolver.
 
-Use a suíte simulada para reproduzir a troca com segurança. Ela verifica o catálogo, a ordem de tentativa, o modelo preservado, a pausa persistida e a ausência de troca em outros erros. A integração com chaves reais continua pendente. Em uma validação manual, evite esgotar cotas de propósito.
+Use a suíte simulada para reproduzir a troca com segurança. Ela verifica o catálogo, a ordem de tentativa, o modelo preservado, a pausa persistida e a ausência de troca em outros erros. A conexão e uma resposta sem streaming do Nemotron foram verificadas com uma chave cadastrada. Em uma validação manual da troca, evite esgotar cotas de propósito.
 
 ## Dados locais
 
@@ -43,7 +43,7 @@ O aplicativo guarda dados de perfis em `%LOCALAPPDATA%\AGENTES-MANEGER\data`. O 
 
 ## Estado das entregas
 
-- O dashboard com os três cards foi compilado, instalado e conferido no Windows. A integração NVIDIA veio depois e a compilação instalada ainda é a do dashboard.
+- O dashboard com os três cards foi compilado, instalado e conferido no Windows. A integração NVIDIA veio depois. A validação de troca real entre chaves continua pendente.
 - Foi confirmada uma execução real em Claude Code com Sonnet. A rotação entre perfis foi testada com limites simulados. A troca por esgotamento real continua pendente.
 - As mudanças de segurança têm revisão separada. A versão de perfis nativos ainda precisa da integração dessas branches antes de uma entrega conjunta. [Infra e Docker](https://github.com/theobarros22/AGENTES-MANEGER/pull/1) · [Privacidade dos logs](https://github.com/theobarros22/AGENTES-MANEGER/pull/2) · [Criptografia OAuth](https://github.com/theobarros22/AGENTES-MANEGER/pull/3) · [Gateway e autenticação](https://github.com/theobarros22/AGENTES-MANEGER/pull/4)
 
