@@ -1,0 +1,19 @@
+# Optional TLS on Linux with the base host-network deployment.
+services:
+  antigravity-manager:
+    environment:
+      ABV_BIND_LOCAL_ONLY: "true"
+  caddy:
+    image: caddy:2-alpine
+    network_mode: host
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-localhost:8443}
+      CADDY_BIND_ADDRESS: ${CADDY_BIND_ADDRESS:-127.0.0.1}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+volumes:
+  caddy_data:
+  caddy_config:
