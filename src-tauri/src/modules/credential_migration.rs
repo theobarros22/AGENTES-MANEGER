@@ -1,6 +1,7 @@
 use crate::utils::{crypto, fs::write_atomic};
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -26,17 +27,32 @@ fn migrate(data: &Path) -> Result<(), String> {
     // Prepare all changes and authenticate existing ciphertext before rewriting anything.
     let mut changes = Vec::new();
     for relative in documents(data)? {
-        let original = fs::read_to_string(data.join(&relative))
-            .map_err(|_| "Could not read a credential document")?;
-        // Reuse the account loader's ability to recover an otherwise valid JSON value followed by a stray suffix.
-        let mut value = Value::deserialize(&mut serde_json::Deserializer::from_str(&original))
-            .map_err(|error| {
-                format!(
-                    "Could not read credential migration document {}: {error}",
-                    relative.display()
-                )
-            })?;
-        let changed = if relative == Path::new("gui_config.json") {
+        let is_config = relative == Path::new("gui_config.json");
+        let original = match fs::read_to_string(data.join(&relative)) {
+            Ok(original) => original,
+            Err(error) if !is_config && error.kind() == ErrorKind::InvalidData => {
+                tracing::warn!("Credential migration skipped an account document with invalid text encoding. The original file was preserved");
+                continue;
+            }
+            Err(_) => return Err("Could not read a credential document".into()),
+        };
+        // Match legacy account recovery for an otherwise valid JSON value followed by a stray suffix.
+        let mut value = match Value::deserialize(&mut serde_json::Deserializer::from_str(&original))
+        {
+            Ok(value) => value,
+            Err(error) if !is_config => {
+                tracing::warn!(line = error.line(), column = error.column(), "Credential migration skipped a malformed account JSON document. The original file was preserved");
+                continue;
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Could not read credential migration configuration: {error}"
+                ))
+            }
+        };
+        // Parsed credential fields still authenticate independently. A wrong key or damaged
+        // ciphertext must stop migration before any document is rewritten.
+        let changed = if is_config {
             migrate_proxy_passwords(&mut value)
         } else {
             crypto::rewrite_account_secrets(&mut value, true)
@@ -50,11 +66,20 @@ fn migrate(data: &Path) -> Result<(), String> {
         if changed {
             let updated = serde_json::to_vec_pretty(&value)
                 .map_err(|_| "Could not serialize migrated credentials")?;
-            changes.push((relative, crypto::encrypt_string(&original)?, updated));
+            let fingerprint: [u8; 32] = Sha256::digest(original.as_bytes()).into();
+            changes.push((
+                relative,
+                crypto::encrypt_string(&original)?,
+                updated,
+                fingerprint,
+            ));
         }
     }
 
-    for (path, backup, _) in &changes {
+    for (path, _, _, fingerprint) in &changes {
+        ensure_unchanged(&data.join(path), fingerprint)?;
+    }
+    for (path, backup, _, _) in &changes {
         let backup_path = data.join(BACKUPS).join(path);
         match fs::read_to_string(&backup_path) {
             Ok(existing) => {
@@ -70,10 +95,26 @@ fn migrate(data: &Path) -> Result<(), String> {
             Err(_) => return Err("Could not read the existing credential backup".into()),
         }
     }
-    for (path, _, updated) in &changes {
-        write_atomic(data.join(path), updated)?;
+    for (path, _, updated, fingerprint) in &changes {
+        replace_if_unchanged(&data.join(path), fingerprint, updated)?;
     }
     Ok(())
+}
+
+fn ensure_unchanged(path: &Path, expected: &[u8; 32]) -> Result<(), String> {
+    let current = zeroize::Zeroizing::new(
+        fs::read(path).map_err(|_| "Could not recheck the credential file before migration")?,
+    );
+    let fingerprint: [u8; 32] = Sha256::digest(current.as_slice()).into();
+    if &fingerprint != expected {
+        return Err("A credential file changed during migration. Preserve both copies and stop other writers before retrying".into());
+    }
+    Ok(())
+}
+
+fn replace_if_unchanged(path: &Path, expected: &[u8; 32], updated: &[u8]) -> Result<(), String> {
+    ensure_unchanged(path, expected)?;
+    write_atomic(path, updated)
 }
 
 fn documents(data: &Path) -> Result<Vec<PathBuf>, String> {
@@ -227,6 +268,46 @@ mod tests {
             config_fixture
         );
         assert_eq!(fs::read_to_string(account).unwrap(), migrated);
+    }
+
+    #[test]
+    fn concurrent_edit_is_not_overwritten_by_prepared_migration() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("account.json");
+        let original = b"original fixture";
+        let edited = b"concurrent edit";
+        let expected: [u8; 32] = Sha256::digest(original).into();
+        write_atomic(&path, original).unwrap();
+        write_atomic(&path, edited).unwrap();
+
+        assert!(replace_if_unchanged(&path, &expected, b"migrated").is_err());
+        assert_eq!(fs::read(&path).unwrap(), edited);
+    }
+
+    #[test]
+    fn malformed_legacy_account_documents_do_not_block_healthy_accounts() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path();
+        let valid = data.join("accounts/good.json");
+        write_atomic(&valid, br#"{"token":{"access_token":"synthetic"}}"#).unwrap();
+        let fixtures: &[(&str, &[u8])] = &[
+            ("accounts/orphan.json", b"{incomplete"),
+            ("accounts/invalid-encoding.json", b"\xff\xfe"),
+        ];
+        for (name, bytes) in fixtures {
+            write_atomic(data.join(name), bytes).unwrap();
+        }
+
+        migrate(data).unwrap();
+
+        for (name, bytes) in fixtures {
+            assert_eq!(fs::read(data.join(name)).unwrap(), *bytes);
+            assert!(!data.join(BACKUPS).join(name).exists());
+        }
+        let disk: Value = serde_json::from_slice(&fs::read(valid).unwrap()).unwrap();
+        let encrypted = disk["token"]["access_token"].as_str().unwrap();
+        assert!(encrypted.starts_with(crypto::V3_PREFIX));
+        assert_eq!(crypto::decrypt_string(encrypted).unwrap(), "synthetic");
     }
 
     #[test]
