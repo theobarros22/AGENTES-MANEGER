@@ -21,6 +21,9 @@ export interface ProxyConfig {
     port: number;
     api_key: string;
     admin_password?: string;
+    admin_password_configured?: boolean;
+    cors_allowed_origins?: string[];
+    admin_max_body_bytes?: number;
     auto_start: boolean;
     custom_mapping?: Record<string, string>;
     custom_mapping_expose?: Record<string, boolean>;

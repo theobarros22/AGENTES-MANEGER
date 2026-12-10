@@ -529,7 +529,7 @@ pub async fn open_device_folder(app: tauri::AppHandle) -> Result<(), String> {
 /// 加载配置
 #[tauri::command]
 pub async fn load_config() -> Result<AppConfig, String> {
-    modules::load_app_config()
+    modules::load_app_config().map(modules::config::config_for_ui)
 }
 
 /// 兼容别名：获取配置 (load_config)
@@ -735,7 +735,7 @@ pub async fn save_config(
             .await;
     }
 
-    Ok(config)
+    Ok(modules::config::config_for_ui(config))
 }
 
 // --- OAuth 命令 ---

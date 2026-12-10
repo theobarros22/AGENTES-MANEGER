@@ -989,10 +989,12 @@
             "api_key_invalid": "Formato de chave de API inválido, deve começar com sk- e ter pelo menos 10 caracteres",
             "api_key_updated": "Chave de API atualizada",
             "admin_password": "Senha do Administrador Web UI",
-            "admin_password_tooltip": "Senha usada para fazer login no console de gerenciamento Web. Se estiver vazia, a Chave de API será usada por padrão.",
+            "admin_password_tooltip": "Use uma senha separada para acesso pela LAN. Em modo somente local, deixe vazio para usar a chave de API.",
             "admin_password_default": "(Mesmo que a Chave de API)",
             "admin_password_placeholder": "Digite a nova senha, deixe em branco para usar a Chave de API",
             "admin_password_hint": "Dica: Em cenários de implantação Docker/Web, você pode definir uma senha de login separada para melhorar a segurança da sua Chave de API.",
+            "admin_password_configured": "Senha configurada",
+            "admin_password_size": "Use uma senha de 12 a 1024 bytes.",
             "admin_password_short": "Senha muito curta (mínimo de 4 caracteres)",
             "admin_password_updated": "Senha de login Web UI atualizada",
             "auth": {

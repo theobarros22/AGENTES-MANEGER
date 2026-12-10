@@ -14,7 +14,7 @@ use crate::proxy::{ProxyAuthMode, ProxySecurityConfig};
 
 /// Verify admin credentials directly from request headers (reusing the exact
 /// constant-time secret comparison and ciphertext guard from `auth_middleware`).
-pub(crate) fn is_admin_headers_authorized(
+pub(crate) async fn is_admin_headers_authorized(
     security: &crate::proxy::ProxySecurityConfig,
     headers: &axum::http::HeaderMap,
 ) -> bool {
@@ -50,9 +50,14 @@ pub(crate) fn is_admin_headers_authorized(
                 .filter(|s| !s.is_empty())
         });
 
-    provided
-        .map(|token| constant_time_eq(token, active_secret))
-        .unwrap_or(false)
+    let Some(token) = provided else {
+        return false;
+    };
+    if security.admin_password.as_deref() == Some(active_secret) && active_secret.starts_with('$') {
+        crate::proxy::security::verify_admin_hash(token, active_secret).await
+    } else {
+        constant_time_eq(token, active_secret)
+    }
 }
 
 /// 从请求中提取 API Key / Token
@@ -151,8 +156,10 @@ pub async fn admin_auth_middleware(
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
-    let ab = a.as_bytes();
-    let bb = b.as_bytes();
+    constant_time_bytes(a.as_bytes(), b.as_bytes())
+}
+
+pub(crate) fn constant_time_bytes(ab: &[u8], bb: &[u8]) -> bool {
     if ab.is_empty() || bb.is_empty() {
         return false;
     }
@@ -253,31 +260,16 @@ async fn auth_middleware_internal(
         }
     }
 
-    // 从 header 或 URL query (?key=) 中提取 API key
-    let api_key = extract_api_key(&request);
-
-    if security.api_key.is_empty()
-        && (security.admin_password.is_none()
-            || security.admin_password.as_ref().unwrap().is_empty())
-    {
-        if force_strict {
-            tracing::error!("Admin auth is required but both api_key and admin_password are empty; denying request");
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-        tracing::error!("Proxy auth is enabled but api_key is empty; denying request");
-        return Err(StatusCode::UNAUTHORIZED);
+    if force_strict {
+        return if is_admin_headers_authorized(&security, request.headers()).await {
+            Ok(next.run(request).await)
+        } else {
+            Err(StatusCode::UNAUTHORIZED)
+        };
     }
 
-    // 认证逻辑
-    let active_secret = if force_strict {
-        match security.admin_password.as_deref() {
-            Some(pwd) if !pwd.is_empty() => pwd,
-            _ => security.api_key.as_str(),
-        }
-    } else {
-        security.api_key.as_str()
-    };
-
+    let api_key = extract_api_key(&request);
+    let active_secret = security.api_key.as_str();
     if crate::utils::crypto::is_undecrypted_ciphertext(active_secret) {
         tracing::error!(
             "Configured auth credential could not be decrypted (retains ag_enc_* prefix); denying request"
@@ -292,7 +284,7 @@ async fn auth_middleware_internal(
 
     if authorized {
         Ok(next.run(request).await)
-    } else if !force_strict && api_key.is_some() {
+    } else if api_key.is_some() {
         // 尝试验证 UserToken
         let token = api_key.as_deref().unwrap();
 
@@ -426,6 +418,8 @@ mod tests {
             api_key: "sk-api".to_string(),
             admin_password: Some("admin123".to_string()),
             allow_lan_access: true,
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: crate::proxy::config::default_admin_max_body_bytes(),
             port: 8045,
             security_monitor: crate::proxy::config::SecurityMonitorConfig::default(),
         }));
@@ -456,6 +450,8 @@ mod tests {
             api_key: "valid-key".to_string(),
             admin_password: None,
             allow_lan_access: true,
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: crate::proxy::config::default_admin_max_body_bytes(),
             port: 8045,
             security_monitor: crate::proxy::config::SecurityMonitorConfig::default(),
         }));
@@ -538,6 +534,8 @@ mod tests {
             api_key: "sk-test".to_string(),
             admin_password: None,
             allow_lan_access: true,
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: crate::proxy::config::default_admin_max_body_bytes(),
             port: 8045,
             security_monitor: crate::proxy::config::SecurityMonitorConfig::default(),
         }));
@@ -726,6 +724,8 @@ mod tests {
             api_key: "valid-gemini-key".to_string(),
             admin_password: None,
             allow_lan_access: true,
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: crate::proxy::config::default_admin_max_body_bytes(),
             port: 8045,
             security_monitor: crate::proxy::config::SecurityMonitorConfig::default(),
         }));
@@ -786,6 +786,8 @@ mod tests {
             api_key: encrypted_placeholder.to_string(),
             admin_password: Some(encrypted_placeholder.to_string()),
             allow_lan_access: true,
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: crate::proxy::config::default_admin_max_body_bytes(),
             port: 8045,
             security_monitor: crate::proxy::config::SecurityMonitorConfig::default(),
         }));
@@ -821,8 +823,8 @@ mod tests {
         assert_eq!(admin_resp.status(), StatusCode::UNAUTHORIZED);
     }
 
-    #[test]
-    fn test_is_admin_headers_authorized_variants() {
+    #[tokio::test]
+    async fn test_is_admin_headers_authorized_variants() {
         use axum::http::{HeaderMap, HeaderValue};
 
         let make_cfg = |api_key: &str, admin_password: Option<&str>| ProxySecurityConfig {
@@ -830,6 +832,8 @@ mod tests {
             api_key: api_key.to_string(),
             admin_password: admin_password.map(str::to_string),
             allow_lan_access: true,
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: crate::proxy::config::default_admin_max_body_bytes(),
             port: 8045,
             security_monitor: crate::proxy::config::SecurityMonitorConfig::default(),
         };
@@ -846,20 +850,20 @@ mod tests {
             let mut h = HeaderMap::new();
             h.insert(hdr_name, HeaderValue::from_str(hdr_val).unwrap());
             assert!(
-                is_admin_headers_authorized(&cfg_with_admin, &h),
+                is_admin_headers_authorized(&cfg_with_admin, &h).await,
                 "expected authorized for {hdr_name}: {hdr_val}"
             );
         }
         let mut api_only = HeaderMap::new();
         api_only.insert("x-api-key", HeaderValue::from_static("sk-api"));
-        assert!(!is_admin_headers_authorized(&cfg_with_admin, &api_only));
+        assert!(!is_admin_headers_authorized(&cfg_with_admin, &api_only).await);
 
         // 2. When admin_password is None or empty, falls back to api_key.
         for admin_pw in [None, Some("")] {
             let cfg_fallback = make_cfg("sk-api", admin_pw);
             let mut h = HeaderMap::new();
             h.insert("authorization", HeaderValue::from_static("Bearer sk-api"));
-            assert!(is_admin_headers_authorized(&cfg_fallback, &h));
+            assert!(is_admin_headers_authorized(&cfg_fallback, &h).await);
         }
 
         // 3. Rejects undecrypted ciphertext and empty secrets.
@@ -869,9 +873,9 @@ mod tests {
             "authorization",
             HeaderValue::from_static("Bearer ag_enc_v2_abc.def"),
         );
-        assert!(!is_admin_headers_authorized(&cfg_cipher, &h_cipher));
+        assert!(!is_admin_headers_authorized(&cfg_cipher, &h_cipher).await);
 
         let cfg_empty = make_cfg("", None);
-        assert!(!is_admin_headers_authorized(&cfg_empty, &HeaderMap::new()));
+        assert!(!is_admin_headers_authorized(&cfg_empty, &HeaderMap::new()).await);
     }
 }

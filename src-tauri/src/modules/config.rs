@@ -89,6 +89,8 @@ fn load_app_config_unlocked(auto_persist_on_change: bool) -> Result<AppConfig, S
 
     let (mut config, modified) = parse_and_migrate_config(&content)?;
 
+    // A legacy password is rewritten atomically on the first successful load.
+    let modified = modified || has_legacy_admin_password(&config);
     // If migration occurred or empty config was generated, auto-save once to clean up the file
     if (modified || config.config_revision == 0) && auto_persist_on_change {
         if let Err(e) = save_app_config_unlocked(&mut config) {
@@ -101,6 +103,28 @@ fn load_app_config_unlocked(auto_persist_on_change: bool) -> Result<AppConfig, S
     }
 
     Ok(config)
+}
+
+fn has_legacy_admin_password(config: &AppConfig) -> bool {
+    config
+        .proxy
+        .admin_password
+        .as_deref()
+        .is_some_and(|password| {
+            crate::proxy::security::valid_admin_password(password, &config.proxy.api_key)
+        })
+}
+
+/// Do not return a stored verifier or a legacy password in configuration responses.
+pub(crate) fn config_for_ui(mut config: AppConfig) -> AppConfig {
+    config.proxy.admin_password_configured = config
+        .proxy
+        .admin_password
+        .as_ref()
+        .is_some_and(|v| !v.is_empty())
+        || crate::proxy::security::admin_password_from_env().is_some();
+    config.proxy.admin_password = None;
+    config
 }
 
 /// Load application configuration
@@ -120,7 +144,7 @@ pub fn load_app_config() -> Result<AppConfig, String> {
 
     let (config, modified) = parse_and_migrate_config(&content)?;
 
-    if modified || config.config_revision == 0 {
+    if modified || config.config_revision == 0 || has_legacy_admin_password(&config) {
         let _guard = CONFIG_WRITE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -448,6 +472,7 @@ fn save_app_config_unlocked(config: &mut AppConfig) -> Result<(), String> {
     config.config_revision = previous_revision
         .checked_add(1)
         .ok_or("Configuration revision exhausted")?;
+    config.proxy.normalize_admin_password()?;
     let content = serde_json::to_string_pretty(config)
         .map_err(|e| format!("failed_to_serialize_config: {}", e))?;
 
@@ -514,6 +539,11 @@ where
 /// (`preferred_account_id`, `security_monitor`, `image_scheduler`, `proxy_pool.account_bindings`)
 /// from the latest on-disk `gui_config.json` so stale frontend snapshots cannot revert them.
 pub fn save_generic_app_config(mut incoming: AppConfig) -> Result<AppConfig, String> {
+    if incoming.proxy.admin_password.is_some()
+        && crate::proxy::security::admin_password_from_env().is_some()
+    {
+        return Err("The admin password is managed by ABV_WEB_PASSWORD or WEB_PASSWORD; change that secret and restart".into());
+    }
     let _guard = CONFIG_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -524,6 +554,9 @@ pub fn save_generic_app_config(mut incoming: AppConfig) -> Result<AppConfig, Str
         let disk = load_app_config_unlocked(false)?;
         if incoming.config_revision == 0 || incoming.config_revision != disk.config_revision {
             return Err("CONFIG_CONFLICT: Configuration changed; reload before saving".into());
+        }
+        if incoming.proxy.admin_password.is_none() {
+            incoming.proxy.admin_password = disk.proxy.admin_password;
         }
         incoming.proxy.preferred_account_id = disk.proxy.preferred_account_id;
         incoming.proxy.security_monitor = disk.proxy.security_monitor;
