@@ -9,6 +9,7 @@
         "dont_show_again": "Don't show again"
     },
     "common": {
+        "loading_page": "Loading page...",
         "custom_model_id_placeholder": "Enter a custom model ID...",
         "default": "Default",
         "failed": "Failed",
@@ -3000,5 +3001,13 @@
         "clear": "Clear",
         "resume_scroll": "Resume scroll",
         "pause_scroll": "Pause scroll"
+    },
+    "error_page": {
+        "details": "Technical details",
+        "home": "Back to dashboard",
+        "reload": "Reload",
+        "desc": "Your data is safe. Reload the page or go back to the dashboard. If it keeps happening, copy the details below when reporting it.",
+        "chunk_desc": "Part of the app could not be loaded, usually right after an update. Reloading fixes it.",
+        "title": "Something went wrong on this page"
     }
 }

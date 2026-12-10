@@ -9,6 +9,7 @@
         "dont_show_again": "不再提示"
     },
     "common": {
+        "loading_page": "页面加载中...",
         "custom_model_id_placeholder": "输入自定义模型 ID...",
         "default": "默认",
         "failed": "失败",
@@ -2942,5 +2943,13 @@
         "session_unbind_title": "会话解绑与缓存清除提示：",
         "session_unbind_desc": "启动将自动解绑当前会话并清除缓存映射，以便旧对话直接切换至待蹬账号。因新账号首次接管需重新建立上游缓存，若不希望初始请求消耗过多待蹬配额，建议先在客户端执行上下文压缩（如 /compact）后再启动。",
         "exit_button": "手动退出并恢复"
+    },
+    "error_page": {
+        "details": "技术详情",
+        "home": "返回仪表盘",
+        "reload": "重新加载",
+        "desc": "您的数据是安全的。请重新加载页面或返回仪表盘；如果问题反复出现，反馈时请附上下方的详细信息。",
+        "chunk_desc": "应用的部分内容加载失败，通常发生在更新之后，重新加载即可恢复。",
+        "title": "页面出错了"
     }
 }

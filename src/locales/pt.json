@@ -9,6 +9,7 @@
         "dont_show_again": "Não mostrar novamente"
     },
     "common": {
+        "loading_page": "Carregando página...",
         "custom_model_id_placeholder": "Digite um ID de modelo personalizado...",
         "default": "Padrão",
         "failed": "Falhou",
@@ -3006,5 +3007,13 @@
         "selected_summary": "{{selected}} / {{total}} selecionadas",
         "notice_desc": "As contas abaixo têm cota semanal que renova nas próximas 24 horas. Escolha as que você quer priorizar no Modo Gastar Cota:",
         "notice_title": "A cota semanal de {{model}} renova em breve!"
+    },
+    "error_page": {
+        "details": "Detalhes técnicos",
+        "home": "Voltar ao painel",
+        "reload": "Recarregar",
+        "desc": "Seus dados estão seguros. Recarregue a página ou volte ao painel. Se continuar acontecendo, copie os detalhes abaixo ao relatar o problema.",
+        "chunk_desc": "Uma parte do app não pôde ser carregada, o que costuma acontecer logo após uma atualização. Recarregar resolve.",
+        "title": "Algo deu errado nesta página"
     }
 }

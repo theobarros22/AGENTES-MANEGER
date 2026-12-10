@@ -9,6 +9,7 @@
         "dont_show_again": "不再提示"
     },
     "common": {
+        "loading_page": "页面加载中...",
         "custom_model_id_placeholder": "输入自定义模型 ID...",
         "default": "默认",
         "failed": "失败",
@@ -2741,5 +2742,13 @@
         "confirm": "立即刪除",
         "cancel": "暫不刪除",
         "success": "已成功刪除思考塊快取，將在後續對話中自動重建。"
+    },
+    "error_page": {
+        "details": "技术详情",
+        "home": "返回仪表盘",
+        "reload": "重新加载",
+        "desc": "您的数据是安全的。请重新加载页面或返回仪表盘；如果问题反复出现，反馈时请附上下方的详细信息。",
+        "chunk_desc": "应用的部分内容加载失败，通常发生在更新之后，重新加载即可恢复。",
+        "title": "页面出错了"
     }
 }
