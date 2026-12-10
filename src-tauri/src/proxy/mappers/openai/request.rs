@@ -1389,7 +1389,7 @@ pub fn transform_openai_request_with_session(
             "[Cache-Opt:L3-Prefix] prefix_hash={} model={} sid={} tokens_in_msg={}",
             &hash[..hash.len().min(16)],
             config.final_model,
-            &session_id[..session_id.len().min(8)],
+            crate::proxy::mappers::common_utils::safe_truncate_str(&session_id, 8),
             message_count
         );
         hash
