@@ -102,6 +102,40 @@ mod tests {
     }
 
     #[test]
+    fn account_disk_entry_points_encrypt_and_reload_oauth_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.json");
+        let account = Account::new(
+            "fixture-account".into(),
+            "fixture@example.invalid".into(),
+            TokenData::new(
+                "fixture-access".into(),
+                "fixture-refresh".into(),
+                3600,
+                None,
+                Some("fixture-project".into()),
+                None,
+                false,
+                Some("fixture-id".into()),
+            ),
+        );
+        save_account_at_path(&path, &account).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for name in ["access_token", "refresh_token", "id_token"] {
+            assert!(disk["token"][name]
+                .as_str()
+                .unwrap()
+                .starts_with(crate::utils::crypto::V3_PREFIX));
+        }
+        // Exports and other in-memory consumers still receive typed plaintext values.
+        let loaded = load_account_at_path(&path).unwrap();
+        assert_eq!(loaded.token.access_token, "fixture-access");
+        assert_eq!(loaded.token.refresh_token, "fixture-refresh");
+        assert_eq!(loaded.token.id_token.as_deref(), Some("fixture-id"));
+        assert_eq!(loaded.token.project_id.as_deref(), Some("fixture-project"));
+    }
+
+    #[test]
     fn test_normalize_data_dir_path_strips_windows_prefix() {
         assert_eq!(
             format_data_dir_path(Path::new(r"\\?\F:\antigravity-tools-data")),
@@ -3052,8 +3086,11 @@ fn try_migrate_legacy_single_file(data_dir: &PathBuf, raw_content: &str) -> Opti
     let mut summaries = Vec::new();
     for acc in &parsed_accounts {
         let acc_path = accounts_dir.join(format!("{}.json", acc.id));
-        if let Ok(content) = serde_json::to_string_pretty(acc) {
-            let _ = crate::utils::fs::write_atomic(&acc_path, content.as_bytes());
+        if let Err(error) = save_account_at_path(&acc_path, acc) {
+            crate::modules::logger::log_warn(&format!(
+                "Could not save a migrated account: {error}"
+            ));
+            return None;
         }
         summaries.push(AccountSummary {
             id: acc.id.clone(),
@@ -3256,13 +3293,38 @@ fn rebuild_index_from_accounts_in_dir(data_dir: &PathBuf) -> Result<AccountIndex
     })
 }
 
+fn decode_account_credentials(mut account: Account) -> Result<Account, String> {
+    use crate::utils::crypto::account_secret;
+
+    account.token.access_token = account_secret(&account.token.access_token)?;
+    account.token.refresh_token = account_secret(&account.token.refresh_token)?;
+    account.token.id_token = account
+        .token
+        .id_token
+        .as_deref()
+        .map(account_secret)
+        .transpose()?;
+    Ok(account)
+}
+
+pub(crate) fn write_protected_account_json(
+    path: &Path,
+    mut value: serde_json::Value,
+) -> Result<(), String> {
+    crate::utils::crypto::rewrite_account_secrets(&mut value, true)?;
+    let content = serde_json::to_vec_pretty(&value)
+        .map_err(|e| format!("failed_to_serialize_account_data: {e}"))?;
+    crate::utils::fs::write_atomic(path, &content)
+        .map_err(|e| format!("failed_to_save_account_file: {e}"))
+}
+
 /// Load account from a specific path with self-healing support for trailing characters/corrupted suffixes
 fn load_account_at_path(account_path: &PathBuf) -> Result<Account, String> {
     let content = fs::read_to_string(account_path)
         .map_err(|e| format!("failed_to_read_account_data: {}", e))?;
 
     let mut account = match serde_json::from_str::<Account>(&content) {
-        Ok(account) => account,
+        Ok(account) => decode_account_credentials(account)?,
         Err(e) => {
             let err_msg = e.to_string();
             // Self-healing attempt: handle trailing characters / extra closing brackets
@@ -3272,6 +3334,7 @@ fn load_account_at_path(account_path: &PathBuf) -> Result<Account, String> {
             {
                 let mut de = serde_json::Deserializer::from_str(&content);
                 if let Ok(account) = serde::Deserialize::deserialize(&mut de) {
+                    let account = decode_account_credentials(account)?;
                     crate::modules::logger::log_warn(&format!(
                         "Self-healing account JSON at {:?}: recovered valid account data from trailing characters, saving clean file",
                         account_path
@@ -3406,11 +3469,9 @@ fn save_account_at_path(account_path: &PathBuf, account: &Account) -> Result<(),
     let _lock = get_account_lock(&account.id);
     let _guard = _lock.lock().unwrap();
 
-    let content = serde_json::to_string_pretty(account)
-        .map_err(|e| format!("failed_to_serialize_account_data: {}", e))?;
-
-    crate::utils::fs::write_atomic(account_path, content.as_bytes())
-        .map_err(|e| format!("failed_to_save_account_file: {}", e))
+    let value = serde_json::to_value(account)
+        .map_err(|e| format!("failed_to_serialize_account_data: {e}"))?;
+    write_protected_account_json(account_path, value)
 }
 
 /// [NEW #3726] 确保同邮箱账号在物理磁盘上永远只有一个凭据文件（严格幂等防重）

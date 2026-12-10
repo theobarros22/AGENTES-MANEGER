@@ -43,7 +43,48 @@ pub async fn try_handle_cli(args: &[String]) -> Result<bool, String> {
         return Ok(false);
     }
 
+    if matches!(
+        subcmd,
+        "switch"
+            | "s"
+            | "import"
+            | "im"
+            | "export"
+            | "ex"
+            | "list"
+            | "ls"
+            | "accounts"
+            | "current"
+            | "whoami"
+            | "sync"
+    ) {
+        tokio::task::spawn_blocking(|| {
+            crate::modules::credential_migration::initialize_and_migrate(false)
+        })
+        .await
+        .map_err(|e| format!("Could not initialize credential storage: {e}"))??;
+    }
+
     match subcmd {
+        "export-credential-backups" => {
+            let output = args
+                .get(2)
+                .ok_or("Usage: export-credential-backups <new-private-directory>")?;
+            if args.len() != 3 {
+                return Err("Usage: export-credential-backups <new-private-directory>".into());
+            }
+            let output = std::path::PathBuf::from(output);
+            let exported = tokio::task::spawn_blocking(move || {
+                let data = crate::modules::account::get_data_dir()?;
+                crate::modules::credential_migration::export_backups(&data, &output)
+            })
+            .await
+            .map_err(|e| format!("Could not export credential backups: {e}"))??;
+            println!(
+                "Exported {exported} pre-upgrade credential snapshots to the requested directory"
+            );
+            Ok(true)
+        }
         "switch" | "s" => {
             handle_switch_command(&args[2..]).await?;
             Ok(true)
@@ -137,6 +178,7 @@ fn print_cli_help() {
           switch [account]   Switch current account (supports email, index, name, or auto round-robin)\n  \
           import <file>      High-performance batch import accounts from JSON (with auto-backup)\n  \
           export [file]      Fast export all accounts to JSON (default: accounts_export.json)\n  \
+          export-credential-backups <directory>  Recover pre-upgrade credential snapshots into a new directory\n  \
           list, ls           List all accounts with active status and quota\n  \
           current, whoami    Show currently active accounts across clients (IDE / agy CLI)\n  \
           sync [app]         One-click sync proxy URL and API key to Agent tools (dsh, claude, codex, etc.)\n  \

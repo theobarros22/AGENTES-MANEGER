@@ -83,6 +83,7 @@ toml_edit = "0.22"
 parking_lot = "0.12.5"
 tokio-util = "0.7.18"
 aes-gcm = "0.10.3"
+zeroize = "1"
 plist = "1.7"
 rquest = { version = "5.1.0", features = ["json", "stream", "socks", "cookies"] }
 rquest-util = "2.2.1"
@@ -90,6 +91,13 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 
 [target.'cfg(all(target_os = "linux", not(target_os = "android")))'.dependencies]
 gtk = "0.18"
+keyring = { version = "3.6.3", features = ["async-secret-service", "async-io", "crypto-rust"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 machine-uid = "0.5.4"

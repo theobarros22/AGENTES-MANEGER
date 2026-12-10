@@ -6,6 +6,7 @@ pub mod cache;
 pub mod cli_handler;
 pub mod cloudflared;
 pub mod config;
+pub(crate) mod credential_migration;
 pub mod db;
 pub mod device;
 pub mod hub_version;

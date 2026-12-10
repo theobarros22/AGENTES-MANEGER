@@ -1,0 +1,15 @@
+# Credential storage v3
+
+Account files encrypt `access_token`, `refresh_token` and `id_token` with AES-256-GCM and a fresh random 96-bit nonce for each field. Proxy pool passwords use the same `ag_enc_v3_` format. Existing account metadata and explicit import/export formats remain readable by their current consumers. Legacy machine-derived keys are used exclusively to read existing ciphertext before migration.
+
+The desktop stores a random master key under `AGENTES-MANEGER` / `credential-encryption-v3` in the Windows Credential Manager, macOS Keychain or Linux Secret Service. Unlock the OS store before starting. OS accounts that can access the same credential store have the protections provided by that OS. In particular, the keychain does not isolate this application from all processes running as the same OS user.
+
+Headless mode requires exactly one of `ABV_MASTER_KEY` or `ABV_MASTER_KEY_FILE`. Use 32 uniformly random bytes encoded as 64 hexadecimal characters, for example with `openssl rand -hex 32`. Set the file variant to a mounted, readable Docker secret containing the hexadecimal value. Preserve the same key across container replacements and data restores. Both variables also work for desktop as an explicit override. A missing, invalid, or unavailable key fails startup. Changing a configured key is not a migration procedure. Preserve the existing key before changing deployment configuration.
+
+## Upgrade and recovery
+
+1. Stop all older instances that write the same data directory and preserve a private, offline backup of the complete directory. For existing machine-bound password ciphertext, perform the first upgrade on the original machine or container identity.
+2. Start the new application with a working keychain or deployment secret. Migration authenticates existing encrypted fields and prepares all replacements before it writes. Original documents that change are stored in `credential-migration-v3/` under the application data directory, encrypted with the master key. Each source file is then replaced atomically. Restarting an interrupted migration validates any existing backup and continues without overwriting a different snapshot.
+3. To roll back, stop the app and restore a complete pre-upgrade backup before launching 5.0.6. Alternatively, run `antigravity-tools export-credential-backups <new-private-directory>` with the same key source to recover the exact account and configuration documents changed by the migration. The command writes a new directory and leaves live data alone. The recovered files include secrets in their original storage format. Keep them within a private directory and remove them after recovery. Retain a copy of the current data first. Accounts created after upgrade are outside these snapshots, and credentials refreshed since upgrade can require another login after rollback.
+
+Unrelated data stores and old backups outside the migration are outside this change. Retire redundant pre-upgrade copies according to your own backup policy after verifying the new version.

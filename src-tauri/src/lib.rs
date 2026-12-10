@@ -154,6 +154,8 @@ pub async fn run_headless_server(
         error!("Failed to initialize user token database: {}", e);
     }
 
+    tokio::task::spawn_blocking(|| modules::credential_migration::initialize_and_migrate(true))
+        .await??;
     info!("Starting in HEADLESS mode...");
 
     let proxy_state = commands::proxy::ProxyServiceState::new();
@@ -665,6 +667,12 @@ pub fn run() {
             std::process::exit(1);
         }
         return;
+    }
+
+    if let Err(error) = modules::credential_migration::initialize_and_migrate(false) {
+        error!("Could not start credential storage: {error}");
+        eprintln!("Could not start credential storage: {error}");
+        std::process::exit(1);
     }
 
     let tray_enabled = should_enable_tray();
