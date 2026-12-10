@@ -1842,32 +1842,19 @@ fn read_proxy_port_and_api_key() -> (u16, Option<String>) {
 }
 
 fn read_proxy_port_and_admin_secret() -> (u16, Option<String>) {
-    if let Ok(cfg) = crate::modules::config::load_app_config() {
-        let secret = cfg
-            .proxy
-            .admin_password
-            .filter(|p| !p.is_empty())
-            .or_else(|| (!cfg.proxy.api_key.is_empty()).then_some(cfg.proxy.api_key));
-        return (cfg.proxy.port, secret);
+    let (port, api_key) = read_proxy_port_and_api_key();
+    if let Some(password) = crate::proxy::security::admin_password_from_env() {
+        return (port, Some(password));
     }
-
-    if let Some((port, val)) = read_proxy_port_and_raw_json() {
-        let proxy = val.get("proxy");
-        let secret = proxy
-            .and_then(|p| p.get("admin_password"))
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                proxy
-                    .and_then(|p| p.get("api_key"))
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-            })
-            .map(|s| s.to_string());
-        return (port, secret);
-    }
-
-    (8045, None)
+    let password = crate::modules::config::load_app_config()
+        .ok()
+        .and_then(|config| config.proxy.admin_password);
+    let secret = match password {
+        Some(password) if crate::proxy::security::is_stored_admin_hash(&password) => None,
+        Some(password) if !password.is_empty() => Some(password),
+        _ => api_key,
+    };
+    (port, secret)
 }
 
 /// 一键同步 Agent 工具配置命令（CLI 与 Headless 环境）

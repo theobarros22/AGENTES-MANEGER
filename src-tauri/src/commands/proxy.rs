@@ -334,8 +334,9 @@ pub async fn ensure_admin_server(
     integration: crate::modules::integration::SystemManager,
     cloudflared_state: Arc<crate::commands::cloudflared::CloudflaredState>,
 ) -> Result<(), String> {
-    let mut admin_lock = state.admin_server.write().await;
     let desired_host = config.get_bind_address().to_string();
+    crate::proxy::ProxySecurityConfig::from_proxy_config(&config).for_listener(&desired_host)?;
+    let mut admin_lock = state.admin_server.write().await;
 
     enum RebindMode {
         Fresh,
@@ -903,7 +904,7 @@ pub async fn get_proxy_logs_filtered(
 /// 生成 API Key
 #[tauri::command]
 pub fn generate_api_key() -> String {
-    format!("sk-{}", uuid::Uuid::new_v4().simple())
+    crate::proxy::security::generate_api_key()
 }
 
 /// 重新加载账号（当主应用添加/删除账号时调用）

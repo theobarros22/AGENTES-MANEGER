@@ -94,6 +94,8 @@ mod tests {
             api_key: "sk-ant-test-key".to_string(),
             admin_password: None,
             allow_lan_access: true,
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: crate::proxy::config::default_admin_max_body_bytes(),
             port: 8045,
             security_monitor: crate::proxy::config::SecurityMonitorConfig::default(),
         }));
@@ -152,6 +154,8 @@ mod tests {
             api_key: "valid-key".to_string(),
             admin_password: None,
             allow_lan_access: true,
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: crate::proxy::config::default_admin_max_body_bytes(),
             port: 8045,
             security_monitor: crate::proxy::config::SecurityMonitorConfig::default(),
         }));
@@ -203,6 +207,8 @@ mod tests {
             api_key: "sk-ant-test-key".to_string(),
             admin_password: None,
             allow_lan_access: true,
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: crate::proxy::config::default_admin_max_body_bytes(),
             port: 8045,
             security_monitor: crate::proxy::config::SecurityMonitorConfig::default(),
         }));

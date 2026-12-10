@@ -1278,19 +1278,30 @@ export default function ApiProxy() {
 
     // Admin Password editing functions
     const handleEditAdminPassword = () => {
-        setTempAdminPassword(appConfig?.proxy.admin_password || '');
+        setTempAdminPassword('');
         setIsEditingAdminPassword(true);
     };
 
-    const handleSaveAdminPassword = () => {
-        // Validation: can be empty (meaning fallback to api_key) or at least 4 chars
-        if (tempAdminPassword && tempAdminPassword.length < 4) {
-            showToast(t('proxy.config.admin_password_short', { defaultValue: 'Password is too short (min 4 chars)' }), 'error');
+    const handleSaveAdminPassword = async () => {
+        if (!appConfig) return;
+        const bytes = new TextEncoder().encode(tempAdminPassword).length;
+        if (bytes && (bytes < 12 || bytes > 1024)) {
+            showToast(t('proxy.config.admin_password_size', { defaultValue: 'Use a password of 12 to 1024 bytes.' }), 'error');
             return;
         }
-        updateProxyConfig({ admin_password: tempAdminPassword || undefined });
-        setIsEditingAdminPassword(false);
-        showToast(t('proxy.config.admin_password_updated', { defaultValue: 'Web UI password updated' }), 'success');
+        try {
+            await useConfigStore.getState().saveConfig({
+                ...appConfig,
+                proxy: { ...appConfig.proxy, admin_password: tempAdminPassword },
+            }, true);
+            setAppConfig(useConfigStore.getState().config);
+            setTempAdminPassword('');
+            setIsEditingAdminPassword(false);
+            showToast(t('proxy.config.admin_password_updated'), 'success');
+            if (!isTauri()) window.dispatchEvent(new CustomEvent('abv-unauthorized'));
+        } catch (error) {
+            showToast(`${t('common.error')}: ${error}`, 'error');
+        }
     };
 
     const handleCancelEditAdminPassword = () => {
@@ -2901,7 +2912,7 @@ print(response.choices[0].message.content)`;
 
                             {/* Web UI 管理密码 */}
                             <div className="border-t border-gray-100 dark:border-base-200 pt-3.5 mt-3.5">
-                                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                                <label htmlFor="admin-password" className="block text-xs font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
                                     <span className="inline-flex items-center gap-1">
                                         {t('proxy.config.admin_password', { defaultValue: 'Web UI Login Password' })}
                                         <HelpTooltip
@@ -2913,8 +2924,14 @@ print(response.choices[0].message.content)`;
                                 </label>
                                 <div className="flex gap-2">
                                     <input
-                                        type="text"
-                                        value={isEditingAdminPassword ? tempAdminPassword : (appConfig.proxy.admin_password || t('proxy.config.admin_password_default', { defaultValue: '(Same as API Key)' }))}
+                                        id="admin-password"
+                                        type={isEditingAdminPassword ? 'password' : 'text'}
+                                        autoComplete={isEditingAdminPassword ? 'new-password' : undefined}
+                                        value={isEditingAdminPassword ? tempAdminPassword : (
+                                            appConfig.proxy.admin_password_configured
+                                                ? t('proxy.config.admin_password_configured', { defaultValue: 'Password configured' })
+                                                : t('proxy.config.admin_password_default', { defaultValue: '(Same as API Key)' })
+                                        )}
                                         onChange={(e) => isEditingAdminPassword && setTempAdminPassword(e.target.value)}
                                         readOnly={!isEditingAdminPassword}
                                         placeholder={t('proxy.config.admin_password_placeholder', { defaultValue: 'Enter new password or leave empty to use API Key' })}
@@ -2948,17 +2965,6 @@ print(response.choices[0].message.content)`;
                                                 title={t('proxy.config.btn_edit')}
                                             >
                                                 <Edit2 size={15} />
-                                            </button>
-                                            <button
-                                                onClick={() => copyToClipboardHandler(appConfig.proxy.admin_password || appConfig.proxy.api_key, 'admin_password')}
-                                                className="px-2.5 py-1.5 border border-gray-300 dark:border-base-300 rounded-lg bg-white dark:bg-base-200 hover:bg-gray-50 dark:hover:bg-base-300 transition-colors text-gray-600 dark:text-gray-300 shadow-2xs"
-                                                title={t('proxy.config.btn_copy')}
-                                            >
-                                                {copied === 'admin_password' ? (
-                                                    <CheckCircle size={15} className="text-emerald-500" />
-                                                ) : (
-                                                    <Copy size={15} />
-                                                )}
                                             </button>
                                         </>
                                     )}

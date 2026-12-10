@@ -1632,6 +1632,14 @@ pub struct ProxyConfig {
     #[serde(default)]
     pub allow_lan_access: bool,
 
+    /// Exact browser origins allowed to make cross-origin requests to a LAN listener.
+    #[serde(default)]
+    pub cors_allowed_origins: Vec<String>,
+
+    /// Smaller request limit for administrative endpoints, in bytes.
+    #[serde(default = "default_admin_max_body_bytes")]
+    pub admin_max_body_bytes: usize,
+
     /// 可选显式绑定地址（如 `::1`、`100.64.0.5`，仅作用于当次 Headless `--host` / `ABV_HOST` 启动）
     #[serde(skip)]
     pub bind_host: Option<String>,
@@ -1652,6 +1660,10 @@ pub struct ProxyConfig {
 
     /// Web UI 管理后台密码 (可选，如未设置则使用 api_key)
     pub admin_password: Option<String>,
+
+    /// Read-only status served instead of the secret in UI configuration responses.
+    #[serde(default, skip_deserializing)]
+    pub admin_password_configured: bool,
 
     /// 是否自动启动
     pub auto_start: bool,
@@ -1949,11 +1961,14 @@ impl Default for ProxyConfig {
             enabled: false,
             model_bindings: Vec::new(),
             allow_lan_access: false, // 默认仅本机访问，隐私优先
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: default_admin_max_body_bytes(),
             bind_host: None,
             auth_mode: ProxyAuthMode::default(),
             port: 8045,
-            api_key: format!("sk-{}", uuid::Uuid::new_v4().simple()),
+            api_key: super::security::generate_api_key(),
             admin_password: None,
+            admin_password_configured: false,
             auto_start: false,
             custom_mapping: default_custom_mapping(),
             custom_mapping_expose: default_custom_mapping_expose(),
@@ -1991,11 +2006,31 @@ impl Default for ProxyConfig {
     }
 }
 
+pub(crate) const fn default_admin_max_body_bytes() -> usize {
+    2 * 1024 * 1024
+}
+
 fn default_request_timeout() -> u64 {
     120 // 默认 120 秒,原来 60 秒太短
 }
 
 impl ProxyConfig {
+    /// Normalize legacy administrative credentials before persisting configuration.
+    pub(crate) fn normalize_admin_password(&mut self) -> Result<(), String> {
+        let Some(password) = self.admin_password.as_deref() else {
+            return Ok(());
+        };
+        if password.is_empty() {
+            self.admin_password = None;
+        } else if super::security::is_legacy_admin_password(password) {
+            self.admin_password = Some(super::security::migrate_admin_password(
+                password,
+                &self.api_key,
+            )?);
+        }
+        Ok(())
+    }
+
     /// 判断给定主机名或 IP 是否属于本机回环地址（含 `127.0.0.1`、`localhost`、`::1`、`[::1]`）
     pub fn is_loopback_host(host: &str) -> bool {
         let trimmed = host.trim().trim_matches('[').trim_matches(']');

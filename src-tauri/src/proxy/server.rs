@@ -518,9 +518,14 @@ impl AxumServer {
     }
 
     pub async fn update_security(&self, config: &crate::proxy::config::ProxyConfig) {
-        let mut sec = self.security_state.write().await;
-        *sec = crate::proxy::ProxySecurityConfig::from_proxy_config(config);
-        tracing::info!("反代服务安全配置已热更新");
+        match crate::proxy::ProxySecurityConfig::from_proxy_config(config).for_listener(&self.host)
+        {
+            Ok(security) => {
+                *self.security_state.write().await = security;
+                tracing::info!("Proxy security configuration updated");
+            }
+            Err(error) => tracing::warn!("Runtime security update rejected: {error}"),
+        }
     }
 
     pub async fn update_experimental(&self, config: &crate::proxy::config::ProxyConfig) {
@@ -574,6 +579,9 @@ impl AxumServer {
         image_scheduler_config: crate::proxy::config::ImageSchedulerConfig,
         text_scheduler_config: crate::proxy::config::TextSchedulerConfig,
     ) -> Result<(Self, tokio::task::JoinHandle<()>), String> {
+        let security_config = security_config.for_listener(&host)?;
+        let cors = cors_layer(&security_config)?;
+        let admin_max_body_bytes = security_config.admin_max_body_bytes;
         let custom_mapping_state = Arc::new(tokio::sync::RwLock::new(custom_mapping));
         let proxy_state = Arc::new(tokio::sync::RwLock::new(upstream_proxy.clone()));
         let proxy_pool_manager =
@@ -1154,6 +1162,7 @@ impl AxumServer {
             )
             // OAuth (Web) - Admin 接口
             .route("/auth/url", get(admin_prepare_oauth_url_web))
+            .layer(DefaultBodyLimit::max(admin_max_body_bytes))
             // 应用管理特定鉴权层与 IP 黑白名单层 (洋葱模型外层先经过 ip_filter)
             .layer(axum::middleware::from_fn_with_state(
                 state.clone(),
@@ -1179,7 +1188,7 @@ impl AxumServer {
                 state.clone(),
                 service_status_middleware,
             ))
-            .layer(cors_layer())
+            .layer(cors)
             .layer(DefaultBodyLimit::max(max_body_size)) // 放宽 body 大小限制
             .with_state(state.clone());
 
@@ -1435,6 +1444,12 @@ fn resolve_static_dist_path() -> Option<std::path::PathBuf> {
 /// 绑定 TCP 监听器（启用地址复用，遇通配地址如 0.0.0.0 / :: 时自动开启 IPv6/IPv4 双栈支持）
 fn bind_tcp_listener(host: &str, port: u16) -> Result<tokio::net::TcpListener, String> {
     let clean_host = host.trim_matches('[').trim_matches(']');
+    // Never trust a hostname lookup to honour the loopback policy for `localhost`.
+    let clean_host = if clean_host.eq_ignore_ascii_case("localhost") {
+        "127.0.0.1"
+    } else {
+        clean_host
+    };
     let is_wildcard = clean_host == "0.0.0.0" || clean_host == "::";
 
     if is_wildcard {
@@ -1556,10 +1571,14 @@ async fn is_deep_health_allowed(
         return true;
     }
     if is_admin_route {
-        if let Ok(security) =
-            tokio::time::timeout(std::time::Duration::from_millis(500), state.security.read()).await
-        {
-            return crate::proxy::middleware::auth::is_admin_headers_authorized(&security, headers);
+        let security =
+            tokio::time::timeout(std::time::Duration::from_millis(500), state.security.read())
+                .await
+                .ok()
+                .map(|guard| guard.clone());
+        if let Some(security) = security {
+            return crate::proxy::middleware::auth::is_admin_headers_authorized(&security, headers)
+                .await;
         }
     }
     false
@@ -2355,7 +2374,7 @@ async fn admin_get_config() -> Result<impl IntoResponse, (StatusCode, Json<Error
             Json(ErrorResponse { error: e }),
         )
     })?;
-    Ok(Json(cfg))
+    Ok(Json(config::config_for_ui(cfg)))
 }
 
 #[derive(Deserialize)]
@@ -2384,11 +2403,19 @@ async fn admin_save_config(
         new_config.proxy.saved_user_agent = Some(crate::constants::sanitize_egress_user_agent(ua));
     }
 
+    // Bind changes need a restart. A save cannot weaken the still-active LAN listener.
+    let runtime_host = if state.security.read().await.allow_lan_access {
+        "0.0.0.0"
+    } else {
+        "127.0.0.1"
+    };
     // 1. 持久化（序列化写锁并保留专用接口管理的字段，防止旧前端快照回写覆盖）
-    let new_config = config::save_generic_app_config(new_config).map_err(|e| {
+    let new_config = config::save_generic_app_config(new_config, &[runtime_host]).map_err(|e| {
         (
             if e.starts_with("CONFIG_CONFLICT:") {
                 StatusCode::CONFLICT
+            } else if e.starts_with("INVALID_PROXY_SECURITY:") {
+                StatusCode::BAD_REQUEST
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             },
@@ -2445,8 +2472,10 @@ async fn admin_save_config(
 
     // 更新安全策略
     {
-        let mut security = state.security.write().await;
-        *security = crate::proxy::ProxySecurityConfig::from_proxy_config(&new_config.proxy);
+        let security = crate::proxy::ProxySecurityConfig::from_proxy_config(&new_config.proxy)
+            .for_listener(runtime_host)
+            .map_err(|error| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error })))?;
+        *state.security.write().await = security;
     }
 
     // 更新实验性配置
@@ -2530,7 +2559,7 @@ async fn admin_save_config(
     );
     crate::proxy::config::set_request_type_mode(&new_config.proxy.experimental.request_type_mode);
 
-    Ok(Json(new_config))
+    Ok(Json(config::config_for_ui(new_config)))
 }
 
 // [FIX Web Mode] Get proxy pool config
@@ -2754,8 +2783,7 @@ async fn admin_update_model_mapping(
 }
 
 async fn admin_generate_api_key() -> impl IntoResponse {
-    let new_key = format!("sk-{}", uuid::Uuid::new_v4().to_string().replace("-", ""));
-    Json(new_key)
+    Json(crate::proxy::security::generate_api_key())
 }
 
 async fn admin_clear_proxy_session_bindings(State(state): State<AppState>) -> impl IntoResponse {
@@ -5581,7 +5609,7 @@ async fn admin_update_security_config(
 
     {
         let mut sec = state.security.write().await;
-        *sec = crate::proxy::ProxySecurityConfig::from_proxy_config(&app_config.proxy);
+        sec.security_monitor = app_config.proxy.security_monitor;
         tracing::info!("[Security] Runtime security config hot-reloaded via Web API");
     }
 
@@ -7251,13 +7279,13 @@ pub(crate) mod admin_parity_tests {
         // The returned revision permits a subsequent edit, until a dedicated mutation advances it.
         let mut next = saved;
         next.theme = "dark".into();
-        crate::modules::config::save_generic_app_config(next.clone()).unwrap();
-        assert!(crate::modules::config::save_generic_app_config(next)
+        crate::modules::config::save_generic_app_config(next.clone(), &[]).unwrap();
+        assert!(crate::modules::config::save_generic_app_config(next, &[])
             .unwrap_err()
             .starts_with("CONFIG_CONFLICT:"));
         let latest = crate::modules::config::load_app_config().unwrap();
         crate::modules::config::update_app_config(|cfg| cfg.language = "zh".into()).unwrap();
-        assert!(crate::modules::config::save_generic_app_config(latest).is_err());
+        assert!(crate::modules::config::save_generic_app_config(latest, &[]).is_err());
     }
 
     #[tokio::test]
