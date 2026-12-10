@@ -1,3 +1,19 @@
+## Configuração segura do fork
+
+Os exemplos Compose exigem `API_KEY`, `WEB_PASSWORD` e `ABV_MASTER_KEY` separados. Gere cada valor
+com `openssl rand -hex 32` e salve-os no `docker/.env`, fora do Git. Guarde uma cópia segura
+da chave mestra junto ao procedimento de recuperação do armazenamento headless.
+
+- Linux com rede do host: `docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --build`.
+  O servidor escuta em `127.0.0.1:8045` por padrão.
+- Docker Desktop no Windows: acrescente `-f docker/docker-compose.fork.yml` antes de `up`.
+  O serviço precisa escutar na interface do contêiner. O Compose publica a porta HTTP apenas no loopback do Windows.
+  Use Docker Engine 28 ou posterior para a garantia de isolamento de portas publicadas em localhost.
+- Exemplo TLS em Linux: acrescente `-f docker/docker-compose.tls.yml` antes de `up`.
+  Caddy usa `https://localhost:8443` com uma CA local e encaminha ao serviço em loopback.
+  Confie na CA somente nos clientes autorizados. Para uso em LAN, escolha um endereço de escuta e hostname explícitos
+  com `CADDY_BIND_ADDRESS` e `CADDY_SITE_ADDRESS`, mantenha o HTTP no loopback e restrinja o acesso no firewall.
+
 # 🐋 Antigravity Manager 原生 Docker 部署手冊
 
 本目錄包含 Antigravity Manager 的原生 Headless Docker 部署方案。該方案支持完整的 Web 管理界面、API 反代以及數據持久化，無需複雜的 VNC 或桌面環境。
