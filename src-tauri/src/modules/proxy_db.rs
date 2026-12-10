@@ -3281,6 +3281,13 @@ mod retention_tests {
         let security =
             Connection::open(crate::modules::security_db::get_security_db_path().unwrap()).unwrap();
         let tokens = crate::modules::user_token_db::connect_db().unwrap();
+        tokens
+            .execute(
+                "INSERT INTO user_tokens (id, token, username, expires_type, created_at, updated_at)
+                 VALUES ('fixture', 'synthetic-retention-token', 'retention-test', 'never', ?1, ?1)",
+                [now],
+            )
+            .unwrap();
         for (id, timestamp) in [
             ("expired", now - 8 * 86_400),
             ("retained", now - 6 * 86_400),
