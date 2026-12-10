@@ -13,3 +13,7 @@ Na rotação, o processo anterior deve terminar e seu transcript da sessão é c
 Uma tarefa gerenciada por vez, lock entre processos, escrita transacional SQLite, cancelamento e tempo máximo de 60 minutos. Saída e eventos ficam apenas em disco local privado, com tamanho limitado. Somente processos iniciados pelo supervisor podem ser encerrados.
 
 Limites explícitos: não troca contas em janelas externas já abertas de Claude Desktop, ChatGPT ou Codex. A troca vale para tarefas iniciadas no novo módulo. Não mede percentuais em APIs privadas. A validação real de login e de esgotamento depende de contas autenticadas pelo usuário; testes offline usam CLIs simulados com processos reais.
+
+## Revisão de 10/12/2026: sem rotação entre assinaturas
+
+A troca automática de conta ao esgotar o limite de uso foi removida antes da mesclagem no `main`. Contornar limites de uso com várias assinaturas contraria os termos da Anthropic e da OpenAI e arrisca o bloqueio das contas. Agora cada serviço tem uma conta ativa; ao receber o sinal de limite, a tarefa para com o estado `quota` e não copia transcripts entre perfis. Os parágrafos acima sobre rotação e retomada entre contas ficam como histórico e não descrevem mais o comportamento.

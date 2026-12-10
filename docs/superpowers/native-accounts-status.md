@@ -1,5 +1,7 @@
 # Estado do desenvolvimento — 10/12/2026
 
+> **Atualização:** a rotação automática entre assinaturas descrita abaixo foi removida antes da mesclagem no `main`. Cada serviço tem uma conta ativa e a tarefa para quando o limite de uso acaba. Veja a revisão no fim de `specs/2026-12-10-native-accounts.md`.
+
 ## Objetivo e decisões do titular
 
 - Uso pessoal, com contas próprias Claude e ChatGPT e seus modelos nativos.

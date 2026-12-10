@@ -95,7 +95,7 @@ class NativeAccountsTests(unittest.TestCase):
         self.assertEqual(self.store.job(j['id'])['status'], 'failed')
         self.assertIn('provedor', self.store.job(j['id'])['output'])
 
-    def test_only_native_quota_errors_rotate(self):
+    def test_only_native_quota_errors_count_as_usage_limit(self):
         self.assertTrue(m.quota_exhausted('codex', {'type': 'turn.failed',
             'error': {'message': "You've hit your usage limit. Try again later."}}))
         self.assertTrue(m.quota_exhausted('claude', {'type': 'assistant', 'error': 'rate_limit',
@@ -180,55 +180,60 @@ sys.exit(1)
             with self.assertRaises(ValueError):
                 self.store.create_job('codex', 'native-model', cwd, 'task')
 
-    def test_real_process_rotates_and_resumes_transcript_same_model(self):
+    def test_quota_stops_without_switching_to_another_account(self):
         a, b = self.profile(), self.profile(name='B')
         j = self.job()
         m.run_job(self.store, j['id'], {'codex': self.fake_client('quota')}, timeout=5)
         result = self.store.job(j['id'])
-        self.assertEqual(result['status'], 'completed')
-        self.assertIn('continued safely', result['output'])
-        self.assertEqual(result['profile_id'], b['id'])
+        self.assertEqual(result['status'], 'quota')
+        self.assertEqual(result['profile_id'], a['id'])
         self.assertEqual(result['model'], 'native-original-model')
-        self.assertTrue(self.store.profile(a['id'])['depleted'])
-        self.assertEqual(len(self.store.events(j['id'], 'switch')), 1)
+        self.assertEqual(self.store.events(j['id'], 'switch'), [])
+        self.assertFalse(any(Path(b['home']).rglob('*.jsonl')))
 
-    def test_network_error_stops_without_rotating(self):
+    def test_claude_quota_stops_without_switching(self):
+        a = self.profile('claude')
+        self.profile('claude', 'B')
+        j = self.job('claude')
+        m.run_job(self.store, j['id'], {'claude': self.fake_client('claude_quota')}, timeout=5)
+        result = self.store.job(j['id'])
+        self.assertEqual(result['status'], 'quota')
+        self.assertEqual(result['profile_id'], a['id'])
+
+    def test_network_error_fails_on_active_account(self):
         a, _ = self.profile(), self.profile(name='B')
         j = self.job()
         m.run_job(self.store, j['id'], {'codex': self.fake_client('network')}, timeout=5)
         self.assertEqual(self.store.job(j['id'])['status'], 'failed')
-        self.assertFalse(self.store.profile(a['id'])['depleted'])
-        self.assertEqual(self.store.events(j['id'], 'switch'), [])
+        self.assertEqual(self.store.job(j['id'])['profile_id'], a['id'])
 
-    def test_real_entrypoint_skips_unsigned_profile_before_model_call(self):
+    def test_unsigned_active_profile_stops_before_model_call(self):
         a, b = self.profile(), self.profile(name='B')
         j = self.job()
         with patch.object(m, 'find_cli', return_value=self.fake_client('success')), patch.object(
                 m, 'auth_status', side_effect=lambda p, **kw: {'authenticated': p['id'] == b['id']}):
             m.run_job(self.store, j['id'], timeout=5)
-        self.assertEqual(self.store.job(j['id'])['status'], 'completed')
-        self.assertEqual(self.store.job(j['id'])['profile_id'], b['id'])
-        self.assertFalse(self.store.profile(a['id'])['depleted'])
+        self.assertEqual(self.store.job(j['id'])['status'], 'failed')
+        self.assertIsNone(self.store.job(j['id'])['profile_id'])
 
-    def test_claude_real_process_rotates_with_native_session(self):
-        self.profile('claude')
-        b = self.profile('claude', 'B')
-        j = self.job('claude')
-        m.run_job(self.store, j['id'], {'claude': self.fake_client('claude_quota')}, timeout=5)
-        result = self.store.job(j['id'])
-        self.assertEqual(result['status'], 'completed')
-        self.assertEqual(result['profile_id'], b['id'])
-        self.assertIn('Claude resumed', result['output'])
-
-    def test_rejects_duplicate_or_conflicting_transcripts(self):
+    def test_only_one_active_account_per_service(self):
         a, b = self.profile(), self.profile(name='B')
-        sid = '11111111-1111-4111-8111-111111111111'
-        for directory in ('first', 'second'):
-            folder = Path(a['home']) / 'sessions' / directory
-            folder.mkdir(parents=True)
-            (folder / f'rollout-{sid}.jsonl').write_text(json.dumps({'type':'session_meta','payload':{'id':sid}}))
-        with self.assertRaisesRegex(ValueError, 'ambíguo'):
-            m.copy_transcript(a, b, sid)
+        c = self.profile('claude', 'C')
+        self.assertTrue(self.store.profile(a['id'])['enabled'])
+        self.assertFalse(self.store.profile(b['id'])['enabled'])
+        self.assertTrue(self.store.profile(c['id'])['enabled'])
+        self.store.update_profile(b['id'], enabled=True)
+        self.assertFalse(self.store.profile(a['id'])['enabled'])
+        self.assertTrue(self.store.profile(b['id'])['enabled'])
+        self.assertTrue(self.store.profile(c['id'])['enabled'])
+
+    def test_legacy_data_keeps_a_single_active_account(self):
+        a, b = self.profile(), self.profile(name='B')
+        with self.store.db() as db:
+            db.execute('UPDATE profiles SET enabled=1')
+        m.Store(self.store.root)
+        self.assertTrue(self.store.profile(a['id'])['enabled'])
+        self.assertFalse(self.store.profile(b['id'])['enabled'])
 
     def test_reconciles_interrupted_job_without_replaying(self):
         j = self.job()
@@ -236,19 +241,11 @@ sys.exit(1)
         self.store.reconcile()
         self.assertEqual(self.store.job(j['id'])['status'], 'failed')
 
-    def test_pool_empty_stops_and_does_not_switch_providers(self):
-        self.profile()
+    def test_no_active_account_stops_and_does_not_switch_providers(self):
         self.profile('claude', 'Different service')
         j = self.job()
-        m.run_job(self.store, j['id'], {'codex': self.fake_client('quota')}, timeout=5)
+        m.run_job(self.store, j['id'], {'codex': self.fake_client('success')}, timeout=5)
         self.assertEqual(self.store.job(j['id'])['status'], 'no_accounts')
-
-    def test_missing_transcript_stops_instead_of_replaying_prompt(self):
-        self.profile()
-        self.profile(name='B')
-        j = self.job()
-        m.run_job(self.store, j['id'], {'codex': self.fake_client('quota_no_session')}, timeout=5)
-        self.assertEqual(self.store.job(j['id'])['status'], 'resume_required')
 
     def test_timeout_terminates_only_owned_child(self):
         self.profile()
@@ -275,14 +272,11 @@ sys.exit(1)
             self.fail('Supervisor travou ao escrever para stdin sem leitor')
         self.assertEqual(self.store.job(j['id'])['status'], 'timeout')
 
-    def test_quota_then_success_does_not_rotate_completed_task(self):
-        a = self.profile()
-        self.profile(name='B')
+    def test_quota_then_success_counts_as_completed(self):
+        self.profile()
         j = self.job()
         m.run_job(self.store, j['id'], {'codex': self.fake_client('quota_then_success')}, timeout=5)
         self.assertEqual(self.store.job(j['id'])['status'], 'completed')
-        self.assertFalse(self.store.profile(a['id'])['depleted'])
-        self.assertEqual(self.store.events(j['id'], 'switch'), [])
 
     def test_cancel_real_process(self):
         self.profile()
@@ -305,12 +299,6 @@ sys.exit(1)
         j = self.job()
         m.run_job(self.store, j['id'], {'codex': self.fake_client('success_then_error')}, timeout=5)
         self.assertEqual(self.store.job(j['id'])['status'], 'failed')
-
-    def test_transcript_path_and_uuid_validation(self):
-        a, b = self.profile(), self.profile(name='B')
-        with self.assertRaises(ValueError):
-            m.copy_transcript(a, b, '../../auth')
-
 
 if __name__ == '__main__':
     unittest.main()

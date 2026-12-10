@@ -21,7 +21,6 @@ CONTINUE = ('Continue the interrupted task from the persisted conversation. Firs
             'current workspace and completed tool results. Do not repeat completed actions or '
             'restart the original task. If an action outcome is uncertain, verify it before proceeding.')
 MAX_OUTPUT = 512_000
-MAX_TRANSCRIPT = 64 * 1024 * 1024
 
 
 def private_dir(path: Path):
@@ -72,6 +71,9 @@ class Store:
                     job_id TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL,
                     created REAL NOT NULL);
             ''')
+            # One active account per service: deactivate extra profiles left by older versions.
+            db.execute('''UPDATE profiles SET enabled=0 WHERE enabled=1 AND rowid NOT IN (
+                SELECT MIN(rowid) FROM profiles WHERE enabled=1 GROUP BY provider)''')
 
     @contextmanager
     def db(self):
@@ -109,16 +111,26 @@ class Store:
             (home / 'config.toml').write_text('model_provider = "openai"\n'
                 'cli_auth_credentials_store = "file"\n', encoding='utf-8')
         with self.db() as db:
-            db.execute('INSERT INTO profiles(id,provider,label,home) VALUES(?,?,?,?)',
-                (pid, provider, label, str(home)))
+            active = db.execute('SELECT 1 FROM profiles WHERE provider=? AND enabled=1',
+                (provider,)).fetchone()
+            db.execute('INSERT INTO profiles(id,provider,label,home,enabled) VALUES(?,?,?,?,?)',
+                (pid, provider, label, str(home), active is None))
         return self.profile(pid)
 
-    def update_profile(self, pid, *, enabled=None, depleted=None):
-        self.profile(pid)
+    def update_profile(self, pid, *, enabled=None):
+        profile = self.profile(pid)
+        if enabled is None:
+            return
         with self.db() as db:
-            for key, val in [('enabled', enabled), ('depleted', depleted)]:
-                if val is not None:
-                    db.execute(f'UPDATE profiles SET {key}=? WHERE id=?', (bool(val), pid))
+            if enabled:
+                # Activating an account deactivates the others of the same service.
+                db.execute('UPDATE profiles SET enabled=0 WHERE provider=? AND id<>?',
+                    (profile['provider'], pid))
+            db.execute('UPDATE profiles SET enabled=? WHERE id=?', (bool(enabled), pid))
+
+    def active_profile(self, provider):
+        active = [p for p in self.profiles(provider) if p['enabled']]
+        return active[0] if active else None
 
     def create_job(self, provider, model, cwd, prompt):
         if not isinstance(cwd, str) or not cwd.strip() or not Path(cwd).is_absolute():
@@ -293,45 +305,6 @@ def valid_session(sid):
         return str(uuid.UUID(str(sid))) == sid
     except (ValueError, TypeError, AttributeError):
         return False
-
-
-def copy_transcript(source, target, sid):
-    if not valid_session(sid) or source['provider'] != target['provider']:
-        raise ValueError('Sessão inválida ou serviços diferentes; retomada interrompida')
-    folder = 'sessions' if source['provider'] == 'codex' else 'projects'
-    home = Path(source['home']).resolve()
-    base = home / folder
-    matches = []
-    for path in base.rglob(f'*{sid}*.jsonl'):
-        if path.is_symlink() or not path.resolve().is_relative_to(home):
-            raise ValueError('Transcript fora do perfil')
-        if path.name == f'{sid}.jsonl' or path.name.endswith(f'-{sid}.jsonl'):
-            matches.append(path)
-    if len(matches) != 1:
-        raise ValueError('Transcript da sessão ausente ou ambíguo; não vou repetir a tarefa')
-    path = matches[0]
-    if path.stat().st_size > MAX_TRANSCRIPT:
-        raise ValueError('Transcript excede 64 MB; é necessária retomada manual')
-    if source['provider'] == 'codex':
-        with path.open(encoding='utf-8') as stream:
-            first = json.loads(stream.readline(MAX_TRANSCRIPT))
-        if first.get('type') != 'session_meta' or first.get('payload', {}).get('id') != sid:
-            raise ValueError('Identidade do transcript não corresponde à sessão')
-    else:
-        found = False
-        with path.open(encoding='utf-8') as stream:
-            for line in stream:
-                if json.loads(line).get('sessionId') == sid:
-                    found = True
-                    break
-        if not found:
-            raise ValueError('Transcript Claude sem identidade verificável')
-    destination = Path(target['home']) / path.relative_to(home)
-    if destination.exists():
-        raise ValueError('Já existe um transcript no destino; conflito exige retomada manual')
-    private_dir(destination.parent)
-    with path.open('rb') as src, destination.open('xb') as dst:
-        shutil.copyfileobj(src, dst)
 
 
 @contextmanager
@@ -568,57 +541,31 @@ def run_job(store, jid, executables=None, timeout=3600):
             if job['status'] != 'queued':
                 return
             store.update_job(jid, status='running')
-            tried, sid, previous = set(), None, None
             began = time.monotonic()
             try:
                 command = (executables or {}).get(job['provider']) or find_cli(job['provider'])
-                while True:
-                    if store.job(jid)['cancel']:
-                        store.update_job(jid, status='cancelled')
+                profile = store.active_profile(job['provider'])
+                if profile is None:
+                    store.log(jid, 'status', 'Nenhuma conta ativa neste serviço. Ative uma conta e tente de novo.')
+                    store.update_job(jid, status='no_accounts')
+                    return
+                if executables is None:
+                    auth = auth_status(profile, timeout=30)
+                    if not auth['authenticated']:
+                        store.log(jid, 'auth', f'{profile["label"]}: assinatura não autenticada. Use “Entrar” e tente de novo.')
+                        store.update_job(jid, status='failed')
                         return
-                    if time.monotonic() - began >= timeout:
-                        store.update_job(jid, status='timeout')
-                        return
-                    candidates = [p for p in store.profiles(job['provider']) if p['enabled']
-                        and not p['depleted'] and p['id'] not in tried]
-                    if not candidates:
-                        store.log(jid, 'status', 'Nenhuma conta disponível neste serviço. Não houve troca de modelo.')
-                        store.update_job(jid, status='no_accounts')
-                        return
-                    profile = candidates[0]
-                    tried.add(profile['id'])
-                    if executables is None:
-                        auth = auth_status(profile, timeout=max(.1, min(30, timeout - (time.monotonic() - began))))
-                        if not auth['authenticated']:
-                            store.log(jid, 'auth', f'{profile["label"]}: assinatura não autenticada; perfil ignorado.')
-                            continue
-                    if previous:
-                        if not sid:
-                            store.update_job(jid, status='resume_required')
-                            store.log(jid, 'error', 'Cliente não informou o ID da sessão; retomada manual necessária.')
-                            return
-                        try:
-                            copy_transcript(previous, profile, sid)
-                        except (OSError, ValueError) as exc:
-                            store.update_job(jid, status='resume_required')
-                            store.log(jid, 'error', str(exc))
-                            return
-                        store.log(jid, 'switch', f'{previous["label"]} → {profile["label"]}; '
-                            f'mesmo modelo {job["model"]}; retomada {sid}')
-                    validate_native_routes(profile, job['cwd'])
-                    store.update_job(jid, profile_id=profile['id'])
-                    store.log(jid, 'status', f'Conta: {profile["label"]} | modelo: {job["model"]}')
-                    status, sid = run_attempt(store, job, profile, command, sid,
-                        max(.01, timeout - (time.monotonic() - began)))
-                    if status != 'quota':
-                        store.update_job(jid, status=status)
-                        if status == 'failed':
-                            store.log(jid, 'error', 'O cliente falhou sem um sinal de cota reconhecido. '
-                                'Confira login, modelo, conexão e permissões; a conta não foi trocada.')
-                        return
-                    store.update_profile(profile['id'], depleted=True)
-                    store.log(jid, 'quota', 'Esgotamento confirmado pelo cliente. Perfil suspenso até liberação manual.')
-                    previous = profile
+                validate_native_routes(profile, job['cwd'])
+                store.update_job(jid, profile_id=profile['id'])
+                store.log(jid, 'status', f'Conta: {profile["label"]} | modelo: {job["model"]}')
+                status, _sid = run_attempt(store, job, profile, command, None,
+                    max(.01, timeout - (time.monotonic() - began)))
+                store.update_job(jid, status=status)
+                if status == 'quota':
+                    store.log(jid, 'quota', 'O cliente informou que o limite de uso da assinatura acabou. '
+                        'A tarefa parou e não foi transferida para outra conta. Aguarde a renovação.')
+                elif status == 'failed':
+                    store.log(jid, 'error', 'O cliente falhou. Confira login, modelo, conexão e permissões.')
             except Exception as exc:
                 store.log(jid, 'error', str(exc))
                 store.update_job(jid, status='failed')
@@ -679,10 +626,10 @@ def bridge(store, request):
         process = login(store.profile(request.get('id')))
         return {'started': True, 'pid': process.pid}
     if action == 'update':
-        enabled, depleted = request.get('enabled'), request.get('depleted')
-        if any(value is not None and not isinstance(value, bool) for value in (enabled, depleted)):
+        enabled = request.get('enabled')
+        if not isinstance(enabled, bool):
             raise ValueError('Estado de perfil inválido')
-        store.update_profile(request.get('id'), enabled=enabled, depleted=depleted)
+        store.update_profile(request.get('id'), enabled=enabled)
         return {'saved': True}
     if action == 'run':
         job = store.create_job(request.get('provider'), request.get('model'),
@@ -708,7 +655,7 @@ def main():
     sub.add_parser('bridge')
     sub.add_parser('profiles')
     p = sub.add_parser('add'); p.add_argument('provider', choices=PROVIDERS); p.add_argument('label')
-    for action in ('login', 'auth-status', 'enable', 'disable', 'retry', 'cancel', 'status', 'worker'):
+    for action in ('login', 'auth-status', 'enable', 'disable', 'cancel', 'status', 'worker'):
         p = sub.add_parser(action); p.add_argument('id')
     p = sub.add_parser('run')
     p.add_argument('provider', choices=PROVIDERS); p.add_argument('--model', required=True)
@@ -739,8 +686,6 @@ def main():
         print(json.dumps(auth_status(store.profile(args.id)), ensure_ascii=False))
     elif action in ('enable', 'disable'):
         store.update_profile(args.id, enabled=action == 'enable')
-    elif action == 'retry':
-        store.update_profile(args.id, depleted=False)
     elif action == 'cancel':
         store.cancel(args.id)
     elif action == 'status':
