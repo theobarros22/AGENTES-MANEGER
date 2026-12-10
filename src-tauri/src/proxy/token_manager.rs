@@ -119,9 +119,7 @@ async fn update_account_json(
         let mut content: serde_json::Value =
             serde_json::from_str(&raw).map_err(|e| format!("解析 JSON 失败: {}", e))?;
         update(&mut content);
-        let serialized = serde_json::to_string_pretty(&content)
-            .map_err(|e| format!("序列化 JSON 失败: {}", e))?;
-        std::fs::write(&path, serialized).map_err(|e| format!("写入文件失败: {}", e))
+        crate::modules::account::write_protected_account_json(&path, content)
     })
     .await
     .map_err(|e| format!("spawn_blocking panicked: {}", e))?
@@ -841,8 +839,15 @@ impl TokenManager {
                                 }
                                 val["token"]["oauth_client_key"] = ck.into();
                             }
-                            if let Ok(s) = serde_json::to_string_pretty(&val) {
-                                let _ = std::fs::write(&write_path, s);
+                            if let Err(error) =
+                                crate::modules::account::write_protected_account_json(
+                                    &write_path,
+                                    val,
+                                )
+                            {
+                                tracing::warn!(
+                                    "Could not persist refreshed account credentials: {error}"
+                                );
                             }
                         });
                     }
@@ -2419,15 +2424,17 @@ impl TokenManager {
 
         let token_obj = account["token"].as_object().ok_or("缺少 token 字段")?;
 
-        let access_token = token_obj["access_token"]
-            .as_str()
-            .ok_or("缺少 access_token")?
-            .to_string();
+        let access_token = crate::utils::crypto::account_secret(
+            token_obj["access_token"]
+                .as_str()
+                .ok_or("缺少 access_token")?,
+        )?;
 
-        let refresh_token = token_obj["refresh_token"]
-            .as_str()
-            .ok_or("缺少 refresh_token")?
-            .to_string();
+        let refresh_token = crate::utils::crypto::account_secret(
+            token_obj["refresh_token"]
+                .as_str()
+                .ok_or("缺少 refresh_token")?,
+        )?;
 
         let expires_in = token_obj["expires_in"].as_i64().ok_or("缺少 expires_in")?;
 
