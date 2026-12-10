@@ -213,7 +213,7 @@ export const CyberCockpitView: React.FC<CyberCockpitViewProps> = ({
                 angle,
                 length: 16,
                 color: '#94a3b8',
-                modelName: '空闲配额',
+                modelName: t('token_stats.idle_quota', '空闲配额'),
                 modelIdx: -1,
             });
         }

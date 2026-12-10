@@ -208,7 +208,7 @@ export default function ModelAccountBindingManager({
                             onChange={e => setPattern(e.target.value)}
                         />
                         <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                            <span className="text-[10px] text-gray-400 dark:text-gray-500">快捷预设:</span>
+                            <span className="text-[10px] text-gray-400 dark:text-gray-500">{t('proxy.model_bindings.presets', '快捷预设:')}</span>
                             {['*claude*', '*gemini*pro*', '*gemini*flash*', '*opus*', '*sonnet*'].map(p => (
                                 <button
                                     key={p}
@@ -297,7 +297,7 @@ export default function ModelAccountBindingManager({
                         {activeAccounts.length > 5 && (
                             <input
                                 type="text"
-                                placeholder={t('common.search', '搜索账号邮箱...')}
+                                placeholder={t('settings.proxy_pool.search_account_email', '搜索账号邮箱...')}
                                 className="input input-bordered input-xs w-full text-xs font-mono"
                                 value={accountSearch}
                                 onChange={e => setAccountSearch(e.target.value)}
@@ -416,14 +416,14 @@ export default function ModelAccountBindingManager({
                                             }`}
                                         >
                                             {isExclusive ? <Lock size={10} /> : <Zap size={10} />}
-                                            {isExclusive ? 'Exclusive 专属' : 'Priority 优先'}
+                                            {isExclusive ? t('proxy.model_bindings.badge_exclusive', 'Exclusive 专属') : t('proxy.model_bindings.badge_priority', 'Priority 优先')}
                                         </span>
                                         <div className="flex items-center gap-1 flex-wrap">
                                             <span className="text-[11px] text-gray-500 dark:text-gray-400 font-mono">
                                                 ➔ {boundAccounts.length > 0 ? (
-                                                    boundAccounts.map(a => a.email.split('@')[0]).join(', ') + (boundAccounts.length > 2 ? ` 等 ${boundAccounts.length} 个账号` : '')
+                                                    boundAccounts.map(a => a.email.split('@')[0]).join(', ') + (boundAccounts.length > 2 ? ` ${t('proxy.model_bindings.and_n_accounts', { count: boundAccounts.length, defaultValue: '等 {{count}} 个账号' })}` : '')
                                                 ) : (
-                                                    `${binding.account_ids.length} 个账号`
+                                                    t('proxy.model_bindings.n_accounts', { count: binding.account_ids.length, defaultValue: '{{count}} 个账号' })
                                                 )}
                                             </span>
                                         </div>
