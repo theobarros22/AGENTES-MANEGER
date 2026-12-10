@@ -1,0 +1,316 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+import manager as m
+
+
+class NativeAccountsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.store = m.Store(self.root / 'data')
+        self.cwd = self.root / 'project'
+        self.cwd.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def profile(self, provider='codex', name='A'):
+        return self.store.add_profile(provider, name)
+
+    def test_profile_persists_without_tokens_or_existing_credentials(self):
+        p = self.profile()
+        self.assertEqual(m.Store(self.store.root).profiles()[0]['id'], p['id'])
+        self.assertFalse((Path(p['home']) / 'auth.json').exists())
+        self.assertIn('model_provider = "openai"', (Path(p['home']) / 'config.toml').read_text())
+        with self.assertRaises(ValueError):
+            self.store.add_profile('other', 'A')
+
+    def test_refuses_unowned_nonempty_data_directory(self):
+        unrelated = self.root / 'shared'
+        unrelated.mkdir()
+        (unrelated / 'keep.txt').write_text('private data outside manager')
+        with self.assertRaisesRegex(ValueError, 'diretório de dados'):
+            m.Store(unrelated)
+        self.assertEqual((unrelated / 'keep.txt').read_text(), 'private data outside manager')
+
+    def test_bridge_creates_profile_and_lists_only_public_metadata(self):
+        request = {'action': 'add', 'provider': 'codex', 'label': 'Bridge account'}
+        proc = subprocess.run([sys.executable, m.__file__, '--data', str(self.store.root), 'bridge'],
+            input=json.dumps(request), capture_output=True, text=True, timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertTrue(data['ok'])
+        self.assertEqual(self.store.profiles()[0]['label'], 'Bridge account')
+
+    def test_bridge_rejects_unknown_action(self):
+        proc = subprocess.run([sys.executable, m.__file__, '--data', str(self.store.root), 'bridge'],
+            input=json.dumps({'action': 'read-token'}), capture_output=True, text=True, timeout=15)
+        data = json.loads(proc.stdout)
+        self.assertFalse(data['ok'])
+        self.assertNotIn('token', data.get('value', {}))
+
+    def test_bridge_decodes_utf8_even_with_non_utf8_python_stdio(self):
+        env = dict(os.environ, PYTHONIOENCODING='cp1252')
+        payload = json.dumps({'action': 'add', 'provider': 'codex', 'label': 'Conta João 日本'}, ensure_ascii=False).encode('utf-8')
+        proc = subprocess.run([sys.executable, m.__file__, '--data', str(self.store.root), 'bridge'],
+            input=payload, capture_output=True, timeout=15, env=env)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data['value']['label'], 'Conta João 日本')
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX modes only')
+    def test_existing_data_directory_is_private(self):
+        directory = self.root / 'existing'
+        directory.mkdir(mode=0o777)
+        directory.chmod(0o777)
+        m.Store(directory)
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+
+    def test_environment_removes_keys_gateways_and_parent_client_context(self):
+        p = self.profile()
+        env = m.native_env(p, {'PATH': 'ok', 'OPENAI_API_KEY': 'secret',
+            'ANTHROPIC_BASE_URL': 'http://proxy', 'CLAUDECODE': '1',
+            'CODEX_HOME': '/old', 'CODEX_API_KEY': 'secret'})
+        self.assertEqual(env['CODEX_HOME'], p['home'])
+        self.assertEqual(env['PATH'], 'ok')
+        self.assertNotIn('OPENAI_API_KEY', env)
+        self.assertNotIn('ANTHROPIC_BASE_URL', env)
+        self.assertNotIn('CLAUDECODE', env)
+
+    def test_project_gateway_settings_cannot_redirect_native_claude(self):
+        self.profile('claude')
+        folder = self.cwd / '.claude'
+        folder.mkdir()
+        (folder / 'settings.json').write_text(json.dumps({'env': {'ANTHROPIC_BASE_URL': 'https://example.invalid'}}))
+        j = self.job('claude')
+        m.run_job(self.store, j['id'], {'claude': self.fake_client('success')}, timeout=5)
+        self.assertEqual(self.store.job(j['id'])['status'], 'failed')
+        self.assertIn('provedor', self.store.job(j['id'])['output'])
+
+    def test_only_native_quota_errors_rotate(self):
+        self.assertTrue(m.quota_exhausted('codex', {'type': 'turn.failed',
+            'error': {'message': "You've hit your usage limit. Try again later."}}))
+        self.assertTrue(m.quota_exhausted('claude', {'type': 'assistant', 'error': 'rate_limit',
+            'message': {'content': [{'type': 'text', 'text': "You've hit your limit · resets tomorrow"}]}}))
+        for event in [
+            {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': "You've hit your usage limit"}},
+            {'type': 'turn.failed', 'error': {'message': '429 Too Many Requests'}},
+            {'type': 'turn.failed', 'error': {'message': 'connection reset'}},
+            {'type': 'turn.failed', 'error': {'message': 'invalid auth token'}},
+            {'type': 'rate_limit_event', 'rate_limit_info': {'status': 'allowed_warning'}},
+            {'type': 'assistant', 'error': 'rate_limit', 'message': {'content': [{'type': 'text', 'text': '429 Too Many Requests'}]}},
+        ]:
+            self.assertFalse(m.quota_exhausted('codex', event))
+            self.assertFalse(m.quota_exhausted('claude', event))
+
+    def test_argv_preserves_model_and_has_no_permission_bypass(self):
+        for provider, model in [('codex', 'gpt-native-example'), ('claude', 'claude-native-example')]:
+            argv = m.run_args(provider, model, 'hello', None)
+            self.assertIn(model, argv)
+            self.assertFalse(any('dangerously' in x for x in argv))
+            self.assertNotIn('fallback', ' '.join(argv))
+
+    def fake_client(self, mode):
+        script = self.root / f'{mode}.py'
+        script.write_text('''import json, os, pathlib, sys, time
+home = pathlib.Path(os.environ.get('CODEX_HOME') or os.environ['CLAUDE_CONFIG_DIR'])
+mode = ''' + repr(mode) + '''
+sid = '11111111-1111-4111-8111-111111111111'
+resuming = 'resume' in sys.argv or '--resume' in sys.argv
+if mode == 'hang':
+    time.sleep(30)
+if mode == 'claude_quota':
+    folder = home / 'projects' / 'project'
+    folder.mkdir(parents=True, exist_ok=True)
+    if not resuming:
+        (folder / (sid + '.jsonl')).write_text(json.dumps({'sessionId':sid})+'\\n')
+    else:
+        assert (folder / (sid + '.jsonl')).exists(), 'missing Claude transcript'
+    print(json.dumps({'type':'system','subtype':'init','session_id':sid}), flush=True)
+    if not resuming:
+        print(json.dumps({'type':'assistant','error':'rate_limit','message':{'content':[{'type':'text','text':"You've hit your limit"}]}}), flush=True)
+        print(json.dumps({'type':'result','is_error':True,'subtype':'error_during_execution'}), flush=True)
+        sys.exit(1)
+    print(json.dumps({'type':'result','is_error':False,'subtype':'success','result':'Claude resumed'}), flush=True)
+    sys.exit(0)
+if mode == 'quota_no_session':
+    print(json.dumps({'type':'turn.failed','error':{'message':"You've hit your usage limit"}}), flush=True)
+    sys.exit(1)
+if resuming:
+    assert any(home.rglob('*' + sid + '*.jsonl')), 'missing transcript'
+    assert 'ORIGINAL PROMPT' not in sys.argv, 'replayed prompt'
+    print(json.dumps({'type':'thread.started','thread_id':sid}), flush=True)
+    print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'continued safely'}}), flush=True)
+    print(json.dumps({'type':'turn.completed','usage':{}}), flush=True)
+    sys.exit(0)
+if mode == 'success':
+    print(json.dumps({'type':'turn.completed','usage':{}}), flush=True)
+    sys.exit(0)
+if mode == 'success_then_error':
+    print(json.dumps({'type':'turn.completed','usage':{}}), flush=True)
+    print(json.dumps({'type':'turn.failed','error':{'message':'connection lost'}}), flush=True)
+    sys.exit(1)
+if mode == 'quota_then_success':
+    print(json.dumps({'type':'turn.failed','error':{'message':"You've hit your usage limit"}}), flush=True)
+    print(json.dumps({'type':'turn.completed','usage':{}}), flush=True)
+    sys.exit(0)
+folder = home / 'sessions' / '2026' / '12' / '10'
+folder.mkdir(parents=True, exist_ok=True)
+(folder / ('rollout-' + sid + '.jsonl')).write_text(json.dumps({'type':'session_meta','payload':{'id':sid}})+'\\n')
+print(json.dumps({'type':'thread.started','thread_id':sid}), flush=True)
+message = "You've hit your usage limit" if mode == 'quota' else 'connection reset'
+print(json.dumps({'type':'turn.failed','error':{'message':message}}), flush=True)
+sys.exit(1)
+''', encoding='utf-8')
+        return [sys.executable, str(script)]
+
+    def job(self, provider='codex'):
+        return self.store.create_job(provider, 'native-original-model', str(self.cwd), 'ORIGINAL PROMPT')
+
+    def test_backend_rejects_empty_or_relative_working_directory(self):
+        for cwd in ('', '.', None):
+            with self.assertRaises(ValueError):
+                self.store.create_job('codex', 'native-model', cwd, 'task')
+
+    def test_real_process_rotates_and_resumes_transcript_same_model(self):
+        a, b = self.profile(), self.profile(name='B')
+        j = self.job()
+        m.run_job(self.store, j['id'], {'codex': self.fake_client('quota')}, timeout=5)
+        result = self.store.job(j['id'])
+        self.assertEqual(result['status'], 'completed')
+        self.assertIn('continued safely', result['output'])
+        self.assertEqual(result['profile_id'], b['id'])
+        self.assertEqual(result['model'], 'native-original-model')
+        self.assertTrue(self.store.profile(a['id'])['depleted'])
+        self.assertEqual(len(self.store.events(j['id'], 'switch')), 1)
+
+    def test_network_error_stops_without_rotating(self):
+        a, _ = self.profile(), self.profile(name='B')
+        j = self.job()
+        m.run_job(self.store, j['id'], {'codex': self.fake_client('network')}, timeout=5)
+        self.assertEqual(self.store.job(j['id'])['status'], 'failed')
+        self.assertFalse(self.store.profile(a['id'])['depleted'])
+        self.assertEqual(self.store.events(j['id'], 'switch'), [])
+
+    def test_real_entrypoint_skips_unsigned_profile_before_model_call(self):
+        a, b = self.profile(), self.profile(name='B')
+        j = self.job()
+        with patch.object(m, 'find_cli', return_value=self.fake_client('success')), patch.object(
+                m, 'auth_status', side_effect=lambda p, **kw: {'authenticated': p['id'] == b['id']}):
+            m.run_job(self.store, j['id'], timeout=5)
+        self.assertEqual(self.store.job(j['id'])['status'], 'completed')
+        self.assertEqual(self.store.job(j['id'])['profile_id'], b['id'])
+        self.assertFalse(self.store.profile(a['id'])['depleted'])
+
+    def test_claude_real_process_rotates_with_native_session(self):
+        self.profile('claude')
+        b = self.profile('claude', 'B')
+        j = self.job('claude')
+        m.run_job(self.store, j['id'], {'claude': self.fake_client('claude_quota')}, timeout=5)
+        result = self.store.job(j['id'])
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['profile_id'], b['id'])
+        self.assertIn('Claude resumed', result['output'])
+
+    def test_rejects_duplicate_or_conflicting_transcripts(self):
+        a, b = self.profile(), self.profile(name='B')
+        sid = '11111111-1111-4111-8111-111111111111'
+        for directory in ('first', 'second'):
+            folder = Path(a['home']) / 'sessions' / directory
+            folder.mkdir(parents=True)
+            (folder / f'rollout-{sid}.jsonl').write_text(json.dumps({'type':'session_meta','payload':{'id':sid}}))
+        with self.assertRaisesRegex(ValueError, 'ambíguo'):
+            m.copy_transcript(a, b, sid)
+
+    def test_reconciles_interrupted_job_without_replaying(self):
+        j = self.job()
+        self.store.update_job(j['id'], status='running')
+        self.store.reconcile()
+        self.assertEqual(self.store.job(j['id'])['status'], 'failed')
+
+    def test_pool_empty_stops_and_does_not_switch_providers(self):
+        self.profile()
+        self.profile('claude', 'Different service')
+        j = self.job()
+        m.run_job(self.store, j['id'], {'codex': self.fake_client('quota')}, timeout=5)
+        self.assertEqual(self.store.job(j['id'])['status'], 'no_accounts')
+
+    def test_missing_transcript_stops_instead_of_replaying_prompt(self):
+        self.profile()
+        self.profile(name='B')
+        j = self.job()
+        m.run_job(self.store, j['id'], {'codex': self.fake_client('quota_no_session')}, timeout=5)
+        self.assertEqual(self.store.job(j['id'])['status'], 'resume_required')
+
+    def test_timeout_terminates_only_owned_child(self):
+        self.profile()
+        j = self.job()
+        began = time.monotonic()
+        m.run_job(self.store, j['id'], {'codex': self.fake_client('hang')}, timeout=.3)
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(self.store.job(j['id'])['status'], 'timeout')
+
+    def test_unread_large_stdin_can_be_cancelled(self):
+        self.profile()
+        j = self.store.create_job('codex', 'native-model', str(self.cwd), 'x' * 100_000)
+        # Bound the test in another process: a blocking write must not freeze the suite.
+        runner = self.root / 'large_input.py'
+        runner.write_text('import sys; sys.path.insert(0, ' + repr(str(Path(m.__file__).parent)) + '); '
+            'import manager as m; m.run_job(m.Store(' + repr(str(self.store.root)) + '), '
+            + repr(j['id']) + ', {"codex": ' + repr(self.fake_client('hang')) + '}, timeout=.3)')
+        proc = subprocess.Popen([sys.executable, str(runner)])
+        try:
+            proc.wait(timeout=7)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=3)
+            self.fail('Supervisor travou ao escrever para stdin sem leitor')
+        self.assertEqual(self.store.job(j['id'])['status'], 'timeout')
+
+    def test_quota_then_success_does_not_rotate_completed_task(self):
+        a = self.profile()
+        self.profile(name='B')
+        j = self.job()
+        m.run_job(self.store, j['id'], {'codex': self.fake_client('quota_then_success')}, timeout=5)
+        self.assertEqual(self.store.job(j['id'])['status'], 'completed')
+        self.assertFalse(self.store.profile(a['id'])['depleted'])
+        self.assertEqual(self.store.events(j['id'], 'switch'), [])
+
+    def test_cancel_real_process(self):
+        self.profile()
+        j = self.job()
+        timer = threading.Timer(.3, lambda: self.store.cancel(j['id']))
+        timer.start()
+        m.run_job(self.store, j['id'], {'codex': self.fake_client('hang')}, timeout=5)
+        timer.join()
+        self.assertEqual(self.store.job(j['id'])['status'], 'cancelled')
+
+    def test_cannot_run_two_workers(self):
+        self.profile()
+        j = self.job()
+        with m.worker_lock(self.store.root):
+            m.run_job(self.store, j['id'], {'codex': self.fake_client('success')}, timeout=5)
+        self.assertEqual(self.store.job(j['id'])['status'], 'busy')
+
+    def test_failed_terminal_event_cannot_be_overwritten_by_earlier_success(self):
+        self.profile()
+        j = self.job()
+        m.run_job(self.store, j['id'], {'codex': self.fake_client('success_then_error')}, timeout=5)
+        self.assertEqual(self.store.job(j['id'])['status'], 'failed')
+
+    def test_transcript_path_and_uuid_validation(self):
+        a, b = self.profile(), self.profile(name='B')
+        with self.assertRaises(ValueError):
+            m.copy_transcript(a, b, '../../auth')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,3 +1,12 @@
+# AGENTES MANEGER — uso pessoal
+
+Fork pessoal de Antigravity Tools. A seção **Agentes**, integrada à interface existente, cadastra [contas próprias Claude Code / Codex](native_agents/README.md) e executa tarefas supervisionadas com os clientes oficiais, preservando o serviço e o modelo na troca por esgotamento confirmado.
+
+A seção Agentes não troca a autenticação de aplicativos já abertos. Login e validação real entre assinaturas exigem intervenção do titular. Credenciais e dados das contas ficam somente no computador. Licença e créditos da base original preservados abaixo.
+
+---
+
+
 # Antigravity Tools 🚀
 > Professional Account Management & Protocol Proxy System for AI Services (v5.0.6)
 

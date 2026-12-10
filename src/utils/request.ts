@@ -77,6 +77,8 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'get_debug_console_logs': { url: '/api/debug/logs', method: 'GET' },
   'clear_debug_console_logs': { url: '/api/debug/logs/clear', method: 'POST' },
 
+  'native_agents_command': { url: '/api/native-agents', method: 'POST' },
+
   // CLI Sync
   'get_cli_sync_status': { url: '/api/proxy/cli/status', method: 'POST' },
   'execute_cli_sync': { url: '/api/proxy/cli/sync', method: 'POST' },

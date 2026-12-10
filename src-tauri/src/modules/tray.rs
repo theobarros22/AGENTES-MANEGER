@@ -612,14 +612,14 @@ pub fn create_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         #[cfg(target_os = "macos")]
         let builder = TrayIconBuilder::with_id("main")
             .icon(icon)
-            .tooltip("Antigravity Manager")
+            .tooltip("AGENTES MANEGER")
             .icon_as_template(true);
 
         #[cfg(not(target_os = "macos"))]
         let builder = TrayIconBuilder::with_id("main")
             .menu(&menu)
             .icon(icon)
-            .tooltip("Antigravity Manager")
+            .tooltip("AGENTES MANEGER")
             .icon_as_template(false)
             .show_menu_on_left_click(false);
 
@@ -916,7 +916,7 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
             let mut menu_lines = Vec::new();
             let mut user_text = format!("{}: {}", texts.current, texts.no_account);
             let mut tooltip_text = format!(
-                "Antigravity Manager\n{}: {}",
+                "AGENTES MANEGER\n{}: {}",
                 texts.current, texts.no_account
             );
             #[allow(unused_mut)]
@@ -938,7 +938,7 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
                             let forbidden_msg = format!("🚫 {}", texts.forbidden);
                             menu_lines.push(forbidden_msg.clone());
                             tooltip_text = format!(
-                                "Antigravity Manager ({})\n{}",
+                                "AGENTES MANEGER ({})\n{}",
                                 email_display, forbidden_msg
                             );
                             macos_title = Some("🚫".to_string());
@@ -982,7 +982,7 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
                             };
 
                             tooltip_text = format!(
-                                "Antigravity Manager ({})\n{}",
+                                "AGENTES MANEGER ({})\n{}",
                                 email_display, quota_summary
                             );
 
@@ -997,14 +997,14 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
                     } else {
                         menu_lines.push(texts.unknown_quota.clone());
                         tooltip_text = format!(
-                            "Antigravity Manager ({})\n{}",
+                            "AGENTES MANEGER ({})\n{}",
                             email_display, texts.unknown_quota
                         );
                     }
                 } else {
                     user_text = format!("{}: Error", texts.current);
                     menu_lines.push(format!("{}: --", texts.quota));
-                    tooltip_text = format!("Antigravity Manager\n{}: Error", texts.current);
+                    tooltip_text = format!("AGENTES MANEGER\n{}: Error", texts.current);
                 }
             } else {
                 menu_lines.push(texts.unknown_quota.clone());
