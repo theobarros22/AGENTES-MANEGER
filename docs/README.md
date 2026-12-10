@@ -2,6 +2,9 @@
 
 This folder contains developer-focused documentation (architecture, implementation details, and validation steps).
 
+## Fork roadmap
+- [`docs/PLANO_DE_ACAO.md`](PLANO_DE_ACAO.md) — plano de ação do AGENTES-MANEGER: estado atual, PRs pendentes, tarefas priorizadas, decisões em aberto e como contribuir (pt-BR).
+
 ## Proxy
 - [`docs/proxy/auth.md`](proxy/auth.md) — proxy authorization modes, expected client behavior, and implementation pointers.
 - [`docs/proxy/accounts.md`](proxy/accounts.md) — account lifecycle in the proxy pool (including auto-disable on `invalid_grant`) and UI behavior.
