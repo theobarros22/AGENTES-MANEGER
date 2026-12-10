@@ -94,6 +94,11 @@ impl ProxySecurityConfig {
         else {
             return Err("LAN access requires a separate admin password".into());
         };
+        if password.starts_with(LOOPBACK_ADMIN_HASH_PREFIX) {
+            return Err(
+                "Replace the legacy loopback-only admin password before enabling LAN access".into(),
+            );
+        }
         if password.starts_with('$') {
             validate_admin_hash(password)?;
         } else if !valid_admin_password(password, &self.api_key) {
@@ -123,6 +128,19 @@ pub(crate) fn admin_password_from_env() -> Option<String> {
         .find(|password| !password.is_empty())
 }
 
+const ADMIN_HASH_PREFIX: &str = "$argon2id$";
+const LOOPBACK_ADMIN_HASH_PREFIX: &str = "$loopback-only$";
+
+pub(crate) fn is_stored_admin_hash(password: &str) -> bool {
+    password.starts_with(ADMIN_HASH_PREFIX) || password.starts_with(LOOPBACK_ADMIN_HASH_PREFIX)
+}
+
+pub(crate) fn is_legacy_admin_password(password: &str) -> bool {
+    !password.is_empty()
+        && !is_stored_admin_hash(password)
+        && !crate::utils::crypto::is_undecrypted_ciphertext(password)
+}
+
 pub(crate) fn valid_admin_password(password: &str, api_key: &str) -> bool {
     (12..=1024).contains(&password.len())
         && password.trim() == password
@@ -136,6 +154,20 @@ pub(crate) fn hash_admin_password(password: &str, api_key: &str) -> Result<Strin
     if !valid_admin_password(password, api_key) {
         return Err("Use a separate admin password of 12 to 1024 bytes, different from the example password".into());
     }
+    derive_admin_hash(password)
+}
+
+pub(crate) fn migrate_admin_password(password: &str, api_key: &str) -> Result<String, String> {
+    let hash = derive_admin_hash(password)?;
+    if valid_admin_password(password, api_key) {
+        Ok(hash)
+    } else {
+        // Keep weak legacy credentials usable for local login without granting LAN access.
+        Ok(format!("{LOOPBACK_ADMIN_HASH_PREFIX}{hash}"))
+    }
+}
+
+fn derive_admin_hash(password: &str) -> Result<String, String> {
     let salt = SaltString::generate(&mut rand::rngs::OsRng);
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
@@ -174,7 +206,12 @@ static ADMIN_VERIFY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::cons
 static LAST_VALID_ADMIN: std::sync::Mutex<Option<[u8; 32]>> = std::sync::Mutex::new(None);
 
 pub(crate) async fn verify_admin_hash(candidate: &str, value: &str) -> bool {
-    if candidate.len() > 1024 || candidate.is_empty() || validate_admin_hash(value).is_err() {
+    let legacy_hash = value.strip_prefix(LOOPBACK_ADMIN_HASH_PREFIX);
+    let value = legacy_hash.unwrap_or(value);
+    if candidate.is_empty()
+        || (legacy_hash.is_none() && candidate.len() > 1024)
+        || validate_admin_hash(value).is_err()
+    {
         return false;
     }
     let mut hasher = Sha256::new();

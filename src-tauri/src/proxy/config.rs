@@ -2002,13 +2002,11 @@ impl ProxyConfig {
         };
         if password.is_empty() {
             self.admin_password = None;
-        } else if !password.starts_with('$') {
-            self.admin_password = Some(super::security::hash_admin_password(
+        } else if super::security::is_legacy_admin_password(password) {
+            self.admin_password = Some(super::security::migrate_admin_password(
                 password,
                 &self.api_key,
             )?);
-        } else {
-            super::security::validate_admin_hash(password)?;
         }
         Ok(())
     }

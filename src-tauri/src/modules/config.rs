@@ -110,9 +110,7 @@ fn has_legacy_admin_password(config: &AppConfig) -> bool {
         .proxy
         .admin_password
         .as_deref()
-        .is_some_and(|password| {
-            crate::proxy::security::valid_admin_password(password, &config.proxy.api_key)
-        })
+        .is_some_and(crate::proxy::security::is_legacy_admin_password)
 }
 
 /// Do not return a stored verifier or a legacy password in configuration responses.
@@ -538,11 +536,24 @@ where
 /// while preserving fields owned exclusively by dedicated endpoints or backend config
 /// (`preferred_account_id`, `security_monitor`, `image_scheduler`, `proxy_pool.account_bindings`)
 /// from the latest on-disk `gui_config.json` so stale frontend snapshots cannot revert them.
-pub fn save_generic_app_config(mut incoming: AppConfig) -> Result<AppConfig, String> {
+pub fn save_generic_app_config(
+    mut incoming: AppConfig,
+    active_hosts: &[&str],
+) -> Result<AppConfig, String> {
     if incoming.proxy.admin_password.is_some()
         && crate::proxy::security::admin_password_from_env().is_some()
     {
-        return Err("The admin password is managed by ABV_WEB_PASSWORD or WEB_PASSWORD; change that secret and restart".into());
+        return Err("INVALID_PROXY_SECURITY: The admin password is managed by ABV_WEB_PASSWORD or WEB_PASSWORD; change that secret and restart".into());
+    }
+    // Only an explicit password supplied by the editor is subject to the new password policy.
+    if let Some(password) = incoming
+        .proxy
+        .admin_password
+        .as_mut()
+        .filter(|value| !value.is_empty())
+    {
+        *password = crate::proxy::security::hash_admin_password(password, &incoming.proxy.api_key)
+            .map_err(|error| format!("INVALID_PROXY_SECURITY: {error}"))?;
     }
     let _guard = CONFIG_WRITE_LOCK
         .lock()
@@ -564,6 +575,14 @@ pub fn save_generic_app_config(mut incoming: AppConfig) -> Result<AppConfig, Str
         incoming.proxy.proxy_pool.account_bindings = disk.proxy.proxy_pool.account_bindings;
     }
 
+    // Validate the effective saved credentials against listeners that are still running.
+    // A requested bind change cannot weaken an address that is still listening.
+    incoming.proxy.normalize_admin_password()?;
+    for host in active_hosts {
+        crate::proxy::ProxySecurityConfig::from_proxy_config(&incoming.proxy)
+            .for_listener(host)
+            .map_err(|error| format!("INVALID_PROXY_SECURITY: {error}"))?;
+    }
     save_app_config_unlocked(&mut incoming)?;
     Ok(incoming)
 }
@@ -702,6 +721,49 @@ mod tests {
         assert!(is_silent_mode_effective(&cfg));
     }
 
+    #[tokio::test]
+    async fn test_unrelated_config_save_migrates_short_admin_password_for_loopback() {
+        let guard = TestDataDirGuard::new("legacy_admin_password");
+        let password = "old-local";
+        let mut old = AppConfig::new();
+        old.config_revision = 1;
+        old.proxy.admin_password = Some(password.into());
+        let config_path = guard.dir.join(CONFIG_FILE);
+        fs::write(&config_path, serde_json::to_vec(&old).unwrap()).unwrap();
+
+        let saved = update_app_config(|config| config.theme = "dark".into()).unwrap();
+        let raw = fs::read_to_string(&config_path).unwrap();
+        assert_eq!(saved.theme, "dark");
+        assert!(!raw.contains(password));
+
+        let verifier = saved.proxy.admin_password.as_deref().unwrap();
+        assert!(crate::proxy::security::verify_admin_hash(password, verifier).await);
+        let mut security = crate::proxy::ProxySecurityConfig::from_proxy_config(&saved.proxy);
+        assert!(security.validate_listener().is_ok());
+        security.allow_lan_access = true;
+        assert!(security.validate_listener().is_err());
+    }
+
+    #[test]
+    fn test_config_save_checks_running_listener_and_validates_password_edits() {
+        let guard = TestDataDirGuard::new("running_listener_validation");
+        let mut config = AppConfig::new();
+        config.proxy.admin_password = Some("long synthetic passphrase".into());
+        config.proxy.allow_lan_access = true;
+        save_app_config(&config).unwrap();
+
+        let mut draft = config_for_ui(load_app_config().unwrap());
+        let bytes = fs::read(guard.dir.join(CONFIG_FILE)).unwrap();
+        draft.proxy.admin_password = Some("short".into());
+        assert!(save_generic_app_config(draft.clone(), &["127.0.0.1"]).is_err());
+
+        draft.proxy.admin_password = None;
+        draft.proxy.auth_mode = crate::proxy::ProxyAuthMode::Off;
+        draft.proxy.allow_lan_access = false;
+        assert!(save_generic_app_config(draft, &["192.0.2.1"]).is_err());
+        assert_eq!(fs::read(guard.dir.join(CONFIG_FILE)).unwrap(), bytes);
+    }
+
     #[test]
     fn test_save_generic_app_config_preserves_dedicated_fields() {
         let _guard = TestDataDirGuard::new("preserve_dedicated");
@@ -720,7 +782,7 @@ mod tests {
         save_app_config(&on_disk).expect("seed disk config");
 
         // 2. Simulate a stale frontend AppConfig snapshot attempting to save an unrelated theme edit
-        let mut stale = load_app_config().unwrap();
+        let mut stale = config_for_ui(load_app_config().unwrap());
         stale.theme = "dark".to_string();
         stale.proxy.preferred_account_id = Some("stale-account-id".to_string());
         stale.proxy.security_monitor.blacklist.enabled = false;
@@ -728,7 +790,7 @@ mod tests {
         stale.proxy.image_scheduler.per_account_concurrency = 1;
         stale.proxy.proxy_pool.account_bindings.clear();
 
-        let saved = save_generic_app_config(stale).expect("save_generic_app_config");
+        let saved = save_generic_app_config(stale, &[]).expect("save_generic_app_config");
         let reloaded = load_app_config().expect("reload config");
 
         // Unrelated edit persisted

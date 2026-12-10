@@ -2404,26 +2404,18 @@ async fn admin_save_config(
     }
 
     // Bind changes need a restart. A save cannot weaken the still-active LAN listener.
-    let current = state.security.read().await.clone();
-    let runtime_host = if current.allow_lan_access {
+    let runtime_host = if state.security.read().await.allow_lan_access {
         "0.0.0.0"
     } else {
         "127.0.0.1"
     };
-    let mut security_candidate =
-        crate::proxy::ProxySecurityConfig::from_proxy_config(&new_config.proxy);
-    if security_candidate.admin_password.is_none() {
-        security_candidate.admin_password = current.admin_password;
-    }
-    security_candidate
-        .for_listener(runtime_host)
-        .map_err(|error| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error })))?;
-
     // 1. 持久化（序列化写锁并保留专用接口管理的字段，防止旧前端快照回写覆盖）
-    let new_config = config::save_generic_app_config(new_config).map_err(|e| {
+    let new_config = config::save_generic_app_config(new_config, &[runtime_host]).map_err(|e| {
         (
             if e.starts_with("CONFIG_CONFLICT:") {
                 StatusCode::CONFLICT
+            } else if e.starts_with("INVALID_PROXY_SECURITY:") {
+                StatusCode::BAD_REQUEST
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             },
@@ -7287,13 +7279,13 @@ pub(crate) mod admin_parity_tests {
         // The returned revision permits a subsequent edit, until a dedicated mutation advances it.
         let mut next = saved;
         next.theme = "dark".into();
-        crate::modules::config::save_generic_app_config(next.clone()).unwrap();
-        assert!(crate::modules::config::save_generic_app_config(next)
+        crate::modules::config::save_generic_app_config(next.clone(), &[]).unwrap();
+        assert!(crate::modules::config::save_generic_app_config(next, &[])
             .unwrap_err()
             .starts_with("CONFIG_CONFLICT:"));
         let latest = crate::modules::config::load_app_config().unwrap();
         crate::modules::config::update_app_config(|cfg| cfg.language = "zh".into()).unwrap();
-        assert!(crate::modules::config::save_generic_app_config(latest).is_err());
+        assert!(crate::modules::config::save_generic_app_config(latest, &[]).is_err());
     }
 
     #[tokio::test]

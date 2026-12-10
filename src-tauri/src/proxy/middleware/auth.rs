@@ -53,7 +53,9 @@ pub(crate) async fn is_admin_headers_authorized(
     let Some(token) = provided else {
         return false;
     };
-    if security.admin_password.as_deref() == Some(active_secret) && active_secret.starts_with('$') {
+    if security.admin_password.as_deref() == Some(active_secret)
+        && crate::proxy::security::is_stored_admin_hash(active_secret)
+    {
         crate::proxy::security::verify_admin_hash(token, active_secret).await
     } else {
         constant_time_eq(token, active_secret)

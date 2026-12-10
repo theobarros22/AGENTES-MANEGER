@@ -1850,7 +1850,7 @@ fn read_proxy_port_and_admin_secret() -> (u16, Option<String>) {
         .ok()
         .and_then(|config| config.proxy.admin_password);
     let secret = match password {
-        Some(password) if password.starts_with('$') => None,
+        Some(password) if crate::proxy::security::is_stored_admin_hash(&password) => None,
         Some(password) if !password.is_empty() => Some(password),
         _ => api_key,
     };
