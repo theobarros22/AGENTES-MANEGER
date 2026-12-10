@@ -1158,17 +1158,6 @@ pub fn finalize_gated_model_route(
     )
 }
 
-/// Normalize any physical model name to one of the 3 standard protection IDs.
-/// This ensures quota protection works consistently regardless of API versioning or request variations.
-///
-/// Standard IDs:
-/// - `gemini-3-flash`: All Flash variants (1.5-flash, 2.5-flash, 3-flash, etc.)
-/// - `gemini-3.1-flash-image`: Flash image generation/edit quota.
-/// - `gemini-3-pro-high`: All Pro variants (1.5-pro, 2.5-pro, etc.)
-/// - `gemini-3-pro-image`: Pro image generation quota.
-/// - `claude-sonnet-4-5`: All Claude Sonnet variants (3-5-sonnet, sonnet-4-5, etc.)
-///
-/// Returns `None` if the model doesn't match any of the 3 protected categories.
 /// 判断是否为 Gemini 3.5 Flash 及以上的高阶 Flash 模型（与 3.1 Pro 共享高级配额）
 /// 严格语义通配：gemini-{ver}-flash*，当版本数值 ver >= 3.5 时生效（支持未来任意 3.10、4.x 等）
 #[allow(dead_code)]
@@ -1365,6 +1354,17 @@ pub fn extract_group_g4_codename_with_known(
         .cloned()
 }
 
+/// Normalize any physical model name to one of the 3 standard protection IDs.
+/// This ensures quota protection works consistently regardless of API versioning or request variations.
+///
+/// Standard IDs:
+/// - `gemini-3-flash`: All Flash variants (1.5-flash, 2.5-flash, 3-flash, etc.)
+/// - `gemini-3.1-flash-image`: Flash image generation/edit quota.
+/// - `gemini-3-pro-high`: All Pro variants (1.5-pro, 2.5-pro, etc.)
+/// - `gemini-3-pro-image`: Pro image generation quota.
+/// - `claude-sonnet-4-5`: All Claude Sonnet variants (3-5-sonnet, sonnet-4-5, etc.)
+///
+/// Returns `None` if the model doesn't match any of the 3 protected categories.
 pub fn normalize_to_standard_id(model_name: &str) -> Option<String> {
     let lower = model_name.to_lowercase();
 
@@ -1407,7 +1407,12 @@ pub fn normalize_to_standard_id(model_name: &str) -> Option<String> {
         if lower.contains("3.1-pro") {
             return Some("gemini-3.1-pro".to_string());
         }
-        if lower.contains("3-pro") {
+        // 旧版 Pro（1.5 / 2.0 / 2.5）与 Flash 分支保持一致，归入 gemini-3-pro-high 保护组
+        if lower.contains("3-pro")
+            || lower.contains("2.5-pro")
+            || lower.contains("2.0-pro")
+            || lower.contains("1.5-pro")
+        {
             return Some("gemini-3-pro-high".to_string());
         }
         let base = strip_tier_suffix(&lower);
