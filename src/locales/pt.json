@@ -572,6 +572,10 @@
         },
         "drag_to_reorder": "Arraste para reordenar",
         "empty": {
+            "clear_filters": "Limpar filtros",
+            "no_results_desc": "Tente outro termo de busca ou limpe os filtros.",
+            "no_results_title": "Nenhuma conta corresponde aos filtros atuais",
+            "desc_cta": "Adicione sua primeira conta para começar a usar o gateway.",
             "title": "Sem Contas",
             "desc": "Clique no botão \"Adicionar Conta\" acima para adicionar sua primeira conta"
         },

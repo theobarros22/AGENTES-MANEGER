@@ -601,6 +601,10 @@
         "drag_to_reorder": "Drag to reorder",
         "drag_disabled_during_sort": "Column sorting is active; drag-to-reorder is paused",
         "empty": {
+            "clear_filters": "Clear filters",
+            "no_results_desc": "Try another search term or clear the filters.",
+            "no_results_title": "No accounts match the current filters",
+            "desc_cta": "Add your first account to start using the gateway.",
             "title": "No Accounts",
             "desc": "Click the \"Add Account\" button above to add your first account"
         },
