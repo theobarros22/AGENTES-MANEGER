@@ -96,13 +96,16 @@ for (const [name, expected] of protectionCases) {
 
 type ModelInput = { name: string; display_name?: string } | null | undefined;
 
+// A UI passou a exibir sempre o ID bruto do modelo (DEFAULT_MODEL_LABELS é um mapa identidade);
+// display_name só é usado quando não há name.
 const displayNameCases: Array<[ModelInput, string | undefined, string]> = [
-    [{ name: 'gemini-3-pro-high', display_name: 'Gemini 3.1 Pro High' }, undefined, 'Gemini 3.1 Pro High'],
-    [{ name: 'gemini-3-flash' }, undefined, 'Gemini 3 Flash'],
-    [{ name: 'gemini-3.1-flash-image', display_name: undefined }, undefined, 'Gemini 3.1 Flash Image'],
+    [{ name: 'gemini-3-pro-high', display_name: 'Gemini 3.1 Pro High' }, undefined, 'gemini-3-pro-high'],
+    [{ name: 'gemini-3-flash' }, undefined, 'gemini-3-flash'],
+    [{ name: 'gemini-3.1-flash-image', display_name: undefined }, undefined, 'gemini-3.1-flash-image'],
+    [{ name: '', display_name: 'Gemini 3.1 Flash Image' }, undefined, 'Gemini 3.1 Flash Image'],
     [undefined, 'Claude 系列', 'Claude 系列'],
     [null, undefined, ''],
-    [{ name: 'claude-opus-4-6-thinking', display_name: 'Claude Opus 4.6 TK' }, undefined, 'Claude Opus 4.6 TK'],
+    [{ name: 'claude-opus-4-6-thinking', display_name: 'Claude Opus 4.6 TK' }, undefined, 'claude-opus-4-6-thinking'],
 ];
 
 for (const [model, fallback, expected] of displayNameCases) {
@@ -119,8 +122,8 @@ for (const [model, fallback, expected] of displayNameCases) {
 // ── findQuotaModel ──────────────────────────────────────────────────────────
 
 const findCases: Array<[Array<{ name: string }>, ModelCategory, string | null]> = [
-    // Pro: preferred chain
-    [[{ name: 'gemini-pro-agent' }, { name: 'gemini-3.1-pro-low' }], 'gemini-pro', 'gemini-pro-agent'],
+    // Pro: preferred chain (gemini-3.1-pro-* vem antes de IDs legados como gemini-pro-agent)
+    [[{ name: 'gemini-pro-agent' }, { name: 'gemini-3.1-pro-low' }], 'gemini-pro', 'gemini-3.1-pro-low'],
     [[{ name: 'gemini-2.5-pro' }], 'gemini-pro', 'gemini-2.5-pro'],
     // Flash: preferred chain
     [[{ name: 'gemini-3-flash-agent' }, { name: 'gemini-3.5-flash-low' }], 'gemini-flash', 'gemini-3-flash-agent'],
