@@ -21,6 +21,7 @@
 
 - Suíte Python final: **26 testes executados; 25 aprovados e 1 de permissões POSIX ignorado no Windows**.
 - TypeScript e Vite: builds de produção concluídos, incluindo a integração e o nome escolhido.
+- Ponte Rust real: **1 teste aprovado**, criando e lendo um perfil temporário pelo supervisor. Os dois testes de consistência de quota antes impedidos pelo helper em release também passaram, individualmente.
 - Primeiro build Rust de produção: concluído sem erros; metadados do executável mostram `AGENTES MANEGER`, versão base `5.0.6`.
 - A verificação do primeiro executável mostrou que ele foi compilado antes das últimas correções do supervisor. **Esse primeiro binário não deve ser instalado como entrega final.**
 - Revisão de código independente realizada. Corrigidos bloqueio de stdin grande, rotação após tentativa recuperada e permissões de diretórios existentes.
@@ -28,13 +29,13 @@
 
 ## Em andamento neste checkpoint
 
-- Teste Rust real da ponte, em diretório temporário, executando novamente após o ajuste do helper de testes da base.
+- Recompilação final do executável em andamento após aprovação dos testes Rust; necessária para incorporar todas as correções finais do supervisor.
 - O aplicativo original instalado continua disponível. A versão personalizada ainda não foi instalada.
 
 ## Próximos passos
 
-1. Confirmar o resultado do teste Rust `modules::native_agents::tests`.
-2. Gerar novamente o executável com todo o supervisor final incorporado e confirmar que os bytes de `native_agents/manager.py` estão presentes no binário.
+1. Preservar a evidência aprovada do teste Rust `modules::native_agents::tests` e dos dois testes de consistência de quota.
+2. Concluir a recompilação do executável com todo o supervisor final incorporado e confirmar que os bytes de `native_agents/manager.py` estão presentes no binário.
 3. Preservar e verificar uma cópia de reversão do executável instalado; instalar a compilação final; ajustar os atalhos para o nome escolhido e manter a inicialização silenciosa com Windows.
 4. Verificar visualmente a seção Agentes e o fluxo de cadastro na própria aplicação.
 5. O titular deverá concluir o login oficial de cada perfil. A validação real de retomada entre assinaturas continua pendente até haver contas autenticadas; testes simulados não substituem essa evidência.

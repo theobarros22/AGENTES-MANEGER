@@ -1,7 +1,8 @@
 param(
     [string]$NasmPath,
     [string]$LlvmBin = (Join-Path $env:ProgramFiles 'LLVM\bin'),
-    [switch]$RunBridgeTests
+    [switch]$RunBridgeTests,
+    [string]$TestFilter = 'modules::native_agents::tests'
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -21,7 +22,7 @@ $env:CARGO_INCREMENTAL = '0'
 Push-Location -LiteralPath (Join-Path $repoRoot 'src-tauri')
 try {
     if ($RunBridgeTests) {
-        cargo test --release --lib modules::native_agents::tests --locked -j 2 -- --test-threads=1
+        cargo test --release --lib $TestFilter --locked -j 2 -- --test-threads=1
     } else {
         cargo build --release --bin antigravity-tools --locked -j 2
     }
