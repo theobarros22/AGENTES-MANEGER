@@ -1130,7 +1130,7 @@ function Settings() {
                                         })}
                                     </div>
                                     <p className="text-xs text-gray-500 dark:text-gray-400 mt-4 flex items-center gap-1.5">
-                                        <div className="w-1.5 h-1.5 rounded-full bg-gray-400"></div>
+                                        <span className="w-1.5 h-1.5 rounded-full bg-gray-400" aria-hidden="true"></span>
                                         {t('settings.menu.selected_items_note')}
                                     </p>
                                 </div>
