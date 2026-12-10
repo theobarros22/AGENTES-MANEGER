@@ -498,3 +498,116 @@ mod stress_tests {
         cleanup_test_data();
     }
 }
+
+#[tokio::test]
+async fn listener_rejects_unsafe_lan_settings_before_startup() {
+    use crate::commands::{
+        cloudflared::CloudflaredState,
+        proxy::{ensure_admin_server, ProxyServiceState},
+    };
+    use crate::modules::integration::SystemManager;
+    use crate::proxy::{ProxyAuthMode, ProxyConfig};
+    use std::{sync::Arc, time::Duration};
+
+    for (mode, key, password, requirement) in [
+        (ProxyAuthMode::Off, "", "", "authentication"),
+        (ProxyAuthMode::Strict, "test-key", "", "API key"),
+        (ProxyAuthMode::Auto, "", "admin-password", "admin password"),
+    ] {
+        let mut config = ProxyConfig::default();
+        // The documentation address can never expose a network listener during this test.
+        config.bind_host = Some("192.0.2.1".into());
+        config.port = 0;
+        config.auth_mode = mode;
+        if !key.is_empty() {
+            config.api_key = key.into();
+        }
+        config.admin_password = Some(password.into());
+        let state = ProxyServiceState::new();
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            ensure_admin_server(
+                config,
+                &state,
+                SystemManager::Headless,
+                Arc::new(CloudflaredState::new()),
+            ),
+        )
+        .await
+        .expect("startup validation must finish promptly");
+        assert!(result.unwrap_err().contains(requirement));
+    }
+}
+
+#[tokio::test]
+async fn cors_uses_exact_lan_origins() {
+    use crate::proxy::ProxySecurityConfig;
+    use axum::{
+        body::Body,
+        http::{header, Request},
+        routing::get,
+        Router,
+    };
+    use tower::ServiceExt;
+
+    let mut config = ProxySecurityConfig::from_proxy_config(&Default::default());
+    config.allow_lan_access = true;
+    config.cors_allowed_origins = vec!["https://console.example.test".into()];
+    let app = Router::new()
+        .route("/", get(|| async { "ok" }))
+        .layer(crate::proxy::middleware::cors_layer(&config).unwrap());
+    for (origin, expect_header) in [
+        ("https://console.example.test", true),
+        ("https://unlisted.example.test", false),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(header::ORIGIN, origin)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_some(),
+            expect_header
+        );
+    }
+}
+
+#[tokio::test]
+async fn stored_admin_verifier_authenticates_only_password() {
+    use crate::proxy::{
+        middleware::auth::is_admin_headers_authorized, ProxyConfig, ProxySecurityConfig,
+    };
+    use axum::http::{HeaderMap, HeaderValue};
+
+    let mut config = ProxyConfig::default();
+    let test_password = "synthetic admin passphrase";
+    config.admin_password = Some(test_password.into());
+    config.normalize_admin_password().unwrap();
+    let serialized = serde_json::to_string(&config).unwrap();
+    assert!(serialized.contains("$argon2id$"));
+    assert!(!serialized.contains(test_password));
+    let restored = serde_json::from_str::<ProxyConfig>(&serialized).unwrap();
+    let security = ProxySecurityConfig::from_proxy_config(&restored);
+    let mut headers = HeaderMap::new();
+    headers.insert("x-api-key", HeaderValue::from_static(test_password));
+    assert!(is_admin_headers_authorized(&security, &headers).await);
+    headers.insert(
+        "x-api-key",
+        HeaderValue::from_str(&restored.api_key).unwrap(),
+    );
+    assert!(!is_admin_headers_authorized(&security, &headers).await);
+    let mut app_config = crate::models::AppConfig::new();
+    app_config.proxy = restored;
+    let for_ui = crate::modules::config::config_for_ui(app_config);
+    assert!(for_ui.proxy.admin_password_configured);
+    assert!(for_ui.proxy.admin_password.is_none());
+}

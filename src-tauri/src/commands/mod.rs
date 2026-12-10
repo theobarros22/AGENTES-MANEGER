@@ -529,7 +529,7 @@ pub async fn open_device_folder(app: tauri::AppHandle) -> Result<(), String> {
 /// 加载配置
 #[tauri::command]
 pub async fn load_config() -> Result<AppConfig, String> {
-    modules::load_app_config()
+    modules::load_app_config().map(modules::config::config_for_ui)
 }
 
 /// 兼容别名：获取配置 (load_config)
@@ -554,7 +554,23 @@ pub async fn save_config(
         config.proxy.saved_user_agent = Some(crate::constants::sanitize_egress_user_agent(ua));
     }
 
-    let config = modules::config::save_generic_app_config(config)?;
+    let proxy_host = proxy_state
+        .instance
+        .read()
+        .await
+        .as_ref()
+        .map(|instance| instance.axum_server.host.clone());
+    let admin_host = proxy_state
+        .admin_server
+        .read()
+        .await
+        .as_ref()
+        .map(|admin| admin.axum_server.host.clone());
+    let active_hosts: Vec<&str> = [proxy_host.as_deref(), admin_host.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let config = modules::config::save_generic_app_config(config, &active_hosts)?;
 
     crate::modules::logger::set_internal_error_log_budget_bytes(
         config.proxy.internal_error_log_retention.budget_bytes(),
@@ -735,7 +751,7 @@ pub async fn save_config(
             .await;
     }
 
-    Ok(config)
+    Ok(modules::config::config_for_ui(config))
 }
 
 // --- OAuth 命令 ---

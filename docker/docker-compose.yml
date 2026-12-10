@@ -5,17 +5,19 @@ services:
       dockerfile: docker/Dockerfile
     image: lbjlaq/antigravity-manager
     container_name: antigravity-manager
-    init: true  # 启用 init 进程管理信号并及时回收子进程
-    network_mode: host  # 使用宿主机网络，可直接访问 localhost:8045
-    # ports:  # host 模式不需要端口映射
-    #   - "8045:8045"
+    init: true
+    network_mode: host
     volumes:
-      - ~/.antigravity_tools:/root/.antigravity_tools
+      - ${ABV_HOST_DATA_DIR:-~/.antigravity_tools}:/root/.antigravity_tools
     environment:
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-      - API_KEY=${API_KEY:-test}  # [重要] 請設置您的安全密鑰，若不設置則在日誌中查看隨機密鑰
-      - ABV_BIND_LOCAL_ONLY=${ABV_BIND_LOCAL_ONLY:-true}  # 僅綁定 127.0.0.1
-      - ABV_DATA_DIR=${ABV_DATA_DIR:-/root/.antigravity_tools}  # 容器内数据目录，需与上方 volume 目标路径一致
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ABV_API_KEY: ${API_KEY:?Set API_KEY in docker/.env}
+      ABV_WEB_PASSWORD: ${WEB_PASSWORD:?Set a separate WEB_PASSWORD in docker/.env}
+      ABV_MASTER_KEY: ${ABV_MASTER_KEY:?Set ABV_MASTER_KEY in docker/.env}
+      ABV_AUTH_MODE: all_except_health
+      ABV_BIND_LOCAL_ONLY: ${ABV_BIND_LOCAL_ONLY:-true}
+      ABV_DATA_DIR: /root/.antigravity_tools
+      ABV_MAX_BODY_SIZE: ${ABV_MAX_BODY_SIZE:-104857600}
     restart: unless-stopped
     logging:
       driver: json-file

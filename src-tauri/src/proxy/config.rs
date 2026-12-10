@@ -1632,6 +1632,14 @@ pub struct ProxyConfig {
     #[serde(default)]
     pub allow_lan_access: bool,
 
+    /// Exact browser origins allowed to make cross-origin requests to a LAN listener.
+    #[serde(default)]
+    pub cors_allowed_origins: Vec<String>,
+
+    /// Smaller request limit for administrative endpoints, in bytes.
+    #[serde(default = "default_admin_max_body_bytes")]
+    pub admin_max_body_bytes: usize,
+
     /// 可选显式绑定地址（如 `::1`、`100.64.0.5`，仅作用于当次 Headless `--host` / `ABV_HOST` 启动）
     #[serde(skip)]
     pub bind_host: Option<String>,
@@ -1652,6 +1660,10 @@ pub struct ProxyConfig {
 
     /// Web UI 管理后台密码 (可选，如未设置则使用 api_key)
     pub admin_password: Option<String>,
+
+    /// Read-only status served instead of the secret in UI configuration responses.
+    #[serde(default, skip_deserializing)]
+    pub admin_password_configured: bool,
 
     /// 是否自动启动
     pub auto_start: bool,
@@ -1680,6 +1692,10 @@ pub struct ProxyConfig {
     /// 是否捕获健康检查日志 (默认 false: 对 GET 成功请求与第三方网关探活探测全部过滤且不入库)
     #[serde(default)]
     pub capture_health_logs: bool,
+
+    /// Opt in to retaining redacted request/response payloads in the monitor.
+    #[serde(default)]
+    pub log_body_enabled: bool,
 
     #[serde(default)]
     pub log_retention: LogRetentionConfig,
@@ -1811,7 +1827,7 @@ fn default_max_body_age_hours() -> u64 {
     24
 }
 fn default_max_age_days() -> u64 {
-    30
+    7
 }
 fn default_max_rows() -> u64 {
     100_000
@@ -1824,6 +1840,21 @@ fn default_max_storage_gb() -> f64 {
 }
 
 impl LogRetentionConfig {
+    /// Same age cap for all three request, access and token-usage log tables.
+    pub fn retention_days(&self) -> i64 {
+        match std::env::var_os("ABV_LOG_RETENTION_DAYS") {
+            Some(value) => value
+                .to_str()
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .filter(|value| (1..=3650).contains(value))
+                .unwrap_or_else(default_max_age_days) as i64,
+            None => match self.max_age_days {
+                1..=3650 => self.max_age_days as i64,
+                _ => default_max_age_days() as i64,
+            },
+        }
+    }
+
     pub fn budget_bytes(&self) -> u64 {
         if self.max_storage_gb > 0.0 {
             (self.max_storage_gb * 1024.0 * 1024.0 * 1024.0) as u64
@@ -1839,7 +1870,7 @@ impl Default for LogRetentionConfig {
     fn default() -> Self {
         Self {
             max_body_age_hours: 24,
-            max_age_days: 30,
+            max_age_days: default_max_age_days(),
             max_rows: 100_000,
             max_disk_mb: 1024,
             max_storage_gb: 1.0,
@@ -1930,11 +1961,14 @@ impl Default for ProxyConfig {
             enabled: false,
             model_bindings: Vec::new(),
             allow_lan_access: false, // 默认仅本机访问，隐私优先
+            cors_allowed_origins: Vec::new(),
+            admin_max_body_bytes: default_admin_max_body_bytes(),
             bind_host: None,
             auth_mode: ProxyAuthMode::default(),
             port: 8045,
-            api_key: format!("sk-{}", uuid::Uuid::new_v4().simple()),
+            api_key: super::security::generate_api_key(),
             admin_password: None,
+            admin_password_configured: false,
             auto_start: false,
             custom_mapping: default_custom_mapping(),
             custom_mapping_expose: default_custom_mapping_expose(),
@@ -1942,6 +1976,7 @@ impl Default for ProxyConfig {
             request_timeout: default_request_timeout(),
             enable_logging: true,       // 默认开启，支持 token 统计功能
             capture_health_logs: false, // 默认关闭，过滤 GET 探活与第三方网关探测请求且不入库
+            log_body_enabled: false,
             log_retention: LogRetentionConfig::default(),
             internal_error_log_retention: InternalErrorLogRetentionConfig::default(),
             debug_logging: DebugLoggingConfig::default(),
@@ -1971,11 +2006,31 @@ impl Default for ProxyConfig {
     }
 }
 
+pub(crate) const fn default_admin_max_body_bytes() -> usize {
+    2 * 1024 * 1024
+}
+
 fn default_request_timeout() -> u64 {
     120 // 默认 120 秒,原来 60 秒太短
 }
 
 impl ProxyConfig {
+    /// Normalize legacy administrative credentials before persisting configuration.
+    pub(crate) fn normalize_admin_password(&mut self) -> Result<(), String> {
+        let Some(password) = self.admin_password.as_deref() else {
+            return Ok(());
+        };
+        if password.is_empty() {
+            self.admin_password = None;
+        } else if super::security::is_legacy_admin_password(password) {
+            self.admin_password = Some(super::security::migrate_admin_password(
+                password,
+                &self.api_key,
+            )?);
+        }
+        Ok(())
+    }
+
     /// 判断给定主机名或 IP 是否属于本机回环地址（含 `127.0.0.1`、`localhost`、`::1`、`[::1]`）
     pub fn is_loopback_host(host: &str) -> bool {
         let trimmed = host.trim().trim_matches('[').trim_matches(']');
@@ -1992,6 +2047,15 @@ impl ProxyConfig {
     /// - 若显式指定非空 `bind_host`，优先返回该精确地址
     /// - allow_lan_access = false: 返回 "127.0.0.1"（默认，隐私优先）
     /// - allow_lan_access = true: 返回 "0.0.0.0"（通配监听：底层自动启用 IPv6/IPv4 双栈监听，允许局域网与外部公网 IPv4/IPv6 访问）
+    pub fn retain_log_bodies(&self) -> bool {
+        match std::env::var_os("ABV_LOG_BODY_ENABLED") {
+            Some(value) => value.to_str().is_some_and(|value| {
+                matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "1")
+            }),
+            None => self.log_body_enabled,
+        }
+    }
+
     pub fn get_bind_address(&self) -> &str {
         if let Some(ref host) = self.bind_host {
             let trimmed = host.trim();

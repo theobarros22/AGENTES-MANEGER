@@ -1,0 +1,5 @@
+{$CADDY_SITE_ADDRESS:localhost:8443} {
+    bind {$CADDY_BIND_ADDRESS:127.0.0.1}
+    tls internal
+    reverse_proxy 127.0.0.1:8045
+}

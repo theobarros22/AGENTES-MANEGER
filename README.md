@@ -55,6 +55,8 @@ A seção Agentes não troca a autenticação de aplicativos já abertos. Login 
 
 By leveraging this app, you can transform common Web Sessions (Google/Anthropic) into standardized API interfaces, completely eliminating the protocol gap between different providers.
 
+See [Gateway log privacy and retention](docs/log-privacy.md) for the configuration contract and data inventory.
+
 ## 📦 Editions & Quick Download
 
 Choose the channel that best fits your workflow (both editions share `~/.antigravity_tools/` seamlessly and can run side-by-side):

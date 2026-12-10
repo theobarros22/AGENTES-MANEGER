@@ -154,6 +154,8 @@ pub async fn run_headless_server(
         error!("Failed to initialize user token database: {}", e);
     }
 
+    tokio::task::spawn_blocking(|| modules::credential_migration::initialize_and_migrate(true))
+        .await??;
     info!("Starting in HEADLESS mode...");
 
     let proxy_state = commands::proxy::ProxyServiceState::new();
@@ -161,7 +163,7 @@ pub async fn run_headless_server(
 
     // Load config (only `--host`/`ABV_HOST` and `--port`/`ABV_PORT`/`PORT` stay runtime-only;
     // persistent headless security/hub overrides are synced to disk so WebUI never drifts).
-    let mut config = modules::config::load_app_config().unwrap_or_default();
+    let mut config = modules::config::load_app_config()?;
     let disk_port = config.proxy.port;
     let disk_allow_lan = config.proxy.allow_lan_access;
     let mut persist_modified = false;
@@ -187,11 +189,13 @@ pub async fn run_headless_server(
         config.proxy.allow_lan_access = !is_loopback;
         config.proxy.bind_host = Some(host);
     } else {
-        // Headless/docker 默认允许 LAN 访问（绑定 0.0.0.0）
-        // 若设置 ABV_BIND_LOCAL_ONLY，则仅绑定 127.0.0.1
-        let bind_local_only = std::env::var("ABV_BIND_LOCAL_ONLY")
-            .map(|v| matches!(v.to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
-            .unwrap_or(false);
+        // Only an explicit opt-in may expose a headless listener beyond loopback.
+        let bind_local_only = !std::env::var("ABV_BIND_LOCAL_ONLY").ok().is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            )
+        });
         config.proxy.bind_host = None;
         let desired_lan = !bind_local_only;
         if config.proxy.allow_lan_access != desired_lan {
@@ -201,10 +205,12 @@ pub async fn run_headless_server(
     }
 
     // Force auth mode to AllExceptHealth in headless mode if it's Off or Auto
-    if matches!(
-        config.proxy.auth_mode,
-        crate::proxy::ProxyAuthMode::Off | crate::proxy::ProxyAuthMode::Auto
-    ) {
+    if !config.proxy.allow_lan_access
+        && matches!(
+            config.proxy.auth_mode,
+            crate::proxy::ProxyAuthMode::Off | crate::proxy::ProxyAuthMode::Auto
+        )
+    {
         info!("Headless mode: Forcing auth_mode to AllExceptHealth for Web UI security");
         config.proxy.auth_mode = crate::proxy::ProxyAuthMode::AllExceptHealth;
         persist_modified = true;
@@ -222,17 +228,8 @@ pub async fn run_headless_server(
         }
     }
 
-    // Support Web UI Password override from env
-    let env_web_password = std::env::var("ABV_WEB_PASSWORD")
-        .or_else(|_| std::env::var("WEB_PASSWORD"))
-        .ok();
-    if let Some(pwd) = env_web_password {
-        if !pwd.trim().is_empty() && config.proxy.admin_password.as_deref() != Some(pwd.as_str()) {
-            info!("Using Web UI Password from environment variable");
-            config.proxy.admin_password = Some(pwd);
-            persist_modified = true;
-        }
-    }
+    // An environment password remains a runtime secret and is never copied to disk.
+    let env_web_password = crate::proxy::security::admin_password_from_env();
 
     // Support Auth Mode override from env
     let env_auth_mode = std::env::var("ABV_AUTH_MODE")
@@ -278,6 +275,36 @@ pub async fn run_headless_server(
         persist_modified = true;
     }
 
+    use std::io::IsTerminal;
+    // Print a new password only to a directly attached terminal, after durable save.
+    // An unattended deployment can inject ABV_WEB_PASSWORD from its secret store.
+    let mut bootstrap_password = None;
+    if env_web_password.is_none()
+        && config
+            .proxy
+            .admin_password
+            .as_deref()
+            .is_none_or(str::is_empty)
+        && std::io::stderr().is_terminal()
+        && !std::env::var("ABV_DISABLE_WEB").ok().is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+    {
+        let password = crate::proxy::security::generate_api_key();
+        config.proxy.admin_password = Some(crate::proxy::security::hash_admin_password(
+            &password,
+            &config.proxy.api_key,
+        )?);
+        persist_modified = true;
+        bootstrap_password = Some(password);
+    }
+
+    crate::proxy::ProxySecurityConfig::from_proxy_config(&config.proxy)
+        .for_listener(config.proxy.get_bind_address())?;
+
     if persist_modified {
         let mut disk_config = config.clone();
         if effective_port.is_some() {
@@ -286,9 +313,11 @@ pub async fn run_headless_server(
         if has_ephemeral_host {
             disk_config.proxy.allow_lan_access = disk_allow_lan;
         }
-        if let Err(e) = modules::config::save_app_config(&disk_config) {
-            warn!("Failed to save headless config overrides: {}", e);
+        modules::config::save_app_config(&disk_config)?;
+        if let Some(password) = bootstrap_password {
+            eprintln!("Initial web administration password (shown once): {password}");
         }
+        config.proxy.admin_password = modules::config::load_app_config()?.proxy.admin_password;
     }
 
     let is_web_disabled = std::env::var("ABV_DISABLE_WEB")
@@ -315,7 +344,7 @@ pub async fn run_headless_server(
     if is_web_disabled {
         info!("🌐 Web UI: Disabled (--no-web pure proxy mode)");
     } else {
-        if let Some(ref pwd) = config.proxy.admin_password {
+        if let Some(ref pwd) = env_web_password.or_else(|| config.proxy.admin_password.clone()) {
             info!("🔐 Web UI Password: {}", credential_state(pwd));
         } else {
             info!("🔐 Web UI Password: (Same as API Key)");
@@ -665,6 +694,12 @@ pub fn run() {
             std::process::exit(1);
         }
         return;
+    }
+
+    if let Err(error) = modules::credential_migration::initialize_and_migrate(false) {
+        error!("Could not start credential storage: {error}");
+        eprintln!("Could not start credential storage: {error}");
+        std::process::exit(1);
     }
 
     let tray_enabled = should_enable_tray();
