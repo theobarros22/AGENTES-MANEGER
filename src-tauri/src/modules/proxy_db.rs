@@ -2012,8 +2012,10 @@ fn apply_retention_with_connection(
     // 请求体不再按时间强制清空，完全由容量上限与行数滑动窗口整体托管，保留完整报文
     let bodies_cleared = 0;
 
-    // 注意：已移除基于 max_age_days 的按天整行删除逻辑，改为条数上限与空间上限滑动窗口淘汰
-    let mut rows_deleted = 0;
+    let cutoff_ms = chrono::Utc::now().timestamp_millis() - policy.retention_days() * 86_400_000;
+    let mut rows_deleted = conn
+        .execute("DELETE FROM request_logs WHERE timestamp < ?1", [cutoff_ms])
+        .map_err(|e| e.to_string())?;
     if policy.max_rows > 0 {
         rows_deleted += conn.execute(
             "DELETE FROM request_logs WHERE id NOT IN (SELECT id FROM request_logs ORDER BY timestamp DESC LIMIT ?1)",
@@ -2246,12 +2248,40 @@ fn make_room(conn: &Connection, budget: u64, log_bytes: u64) -> Result<(), Strin
 }
 
 pub fn save_log(log: ProxyRequestLog) -> Result<(), String> {
-    let _guard = LOG_WRITE_LOCK.lock().map_err(|e| e.to_string())?;
     // Read the file for every admitted write, including after a runtime budget change.
-    let policy = crate::modules::config::load_app_config()?
-        .proxy
-        .log_retention;
+    let proxy = crate::modules::config::load_app_config()?.proxy;
+    let mut log = log;
+    let public_path = log.url.split(['?', '#']).next().unwrap_or_default();
+    log.url = crate::proxy::payload_audit::redact_log_content(public_path);
+    if proxy.retain_log_bodies() {
+        for field in [
+            &mut log.request_body,
+            &mut log.upstream_request_body,
+            &mut log.response_body,
+            &mut log.request_headers,
+            &mut log.upstream_request_headers,
+            &mut log.response_headers,
+            &mut log.error,
+        ] {
+            *field = field
+                .as_deref()
+                .map(crate::proxy::payload_audit::redact_log_content);
+        }
+    } else {
+        log.request_body = None;
+        log.upstream_request_body = None;
+        log.response_body = None;
+        log.request_headers = None;
+        log.upstream_request_headers = None;
+        log.response_headers = log
+            .response_headers
+            .as_deref()
+            .and_then(crate::proxy::payload_audit::log_timing_headers);
+        log.error = log.error.map(|_| format!("HTTP {}", log.status));
+    }
+    let policy = proxy.log_retention;
     let db_path = get_proxy_db_path()?;
+    let _guard = LOG_WRITE_LOCK.lock().map_err(|e| e.to_string())?;
     let slot = PROXY_LOG_WRITE_DB.get_or_init(|| Mutex::new(None));
     let mut pooled = slot.lock().map_err(|e| e.to_string())?;
     let need_open = match pooled.as_ref() {
@@ -3186,6 +3216,102 @@ mod retention_tests {
     use rusqlite::Connection;
 
     #[test]
+    fn privacy_log_persistence_defaults_to_metadata_only_and_redacts_opt_in() {
+        use crate::proxy::monitor::prompt_log_tests::{sample_log, TestDataDir};
+        let _dir = TestDataDir::new();
+        init_db().unwrap();
+        let mut config = crate::modules::config::load_app_config().unwrap();
+        assert!(!config.proxy.log_body_enabled);
+        assert_eq!(config.proxy.log_retention.max_age_days, 7);
+        let mut log = sample_log("private-default", 0);
+        let fixture = r#"{"api_key":"fake-value", "message":"Bearer fake-token for demo@example.invalid; token count: 9"}"#;
+        log.request_body = Some(fixture.into());
+        log.upstream_request_body = Some(fixture.into());
+        log.response_body = Some(fixture.into());
+        log.error = Some(fixture.into());
+        log.request_headers = Some(r#"{"authorization":"Bearer fake-token"}"#.into());
+        log.upstream_request_headers = log.request_headers.clone();
+        log.response_headers =
+            Some(r#"{"x-timing-ttft-ms":"30","x-private":"demo@example.invalid"}"#.into());
+        save_log(log.clone()).unwrap();
+        let saved = get_log_detail("private-default").unwrap();
+        assert_eq!(saved.status, 500);
+        assert!(
+            saved.request_body.is_none()
+                && saved.upstream_request_body.is_none()
+                && saved.response_body.is_none()
+        );
+        assert!(saved.request_headers.is_none() && saved.upstream_request_headers.is_none());
+        assert_eq!(saved.ttft_ms(), Some(30.0));
+        assert!(!saved.response_headers.unwrap().contains("example.invalid"));
+        assert!(!saved.error.unwrap().contains("fake-token"));
+
+        config.proxy.log_body_enabled = true;
+        crate::modules::config::save_app_config(&config).unwrap();
+        log.id = "private-opt-in".into();
+        save_log(log).unwrap();
+        let saved = get_log_detail("private-opt-in").unwrap();
+        for text in [
+            saved.request_body,
+            saved.upstream_request_body,
+            saved.response_body,
+            saved.error,
+            saved.request_headers,
+            saved.upstream_request_headers,
+            saved.response_headers,
+        ] {
+            let text = text.unwrap();
+            assert!(
+                !text.contains("fake-value")
+                    && !text.contains("fake-token")
+                    && !text.contains("example.invalid")
+            );
+        }
+    }
+
+    #[test]
+    fn privacy_log_retention_expunges_only_expired_rows_across_all_tables() {
+        use crate::proxy::monitor::prompt_log_tests::{sample_log, TestDataDir};
+        let _dir = TestDataDir::new();
+        init_db().unwrap();
+        crate::modules::security_db::init_db().unwrap();
+        crate::modules::user_token_db::init_db().unwrap();
+        let proxy = crate::modules::config::load_app_config().unwrap().proxy;
+        let now = chrono::Utc::now().timestamp();
+        let security =
+            Connection::open(crate::modules::security_db::get_security_db_path().unwrap()).unwrap();
+        let tokens = crate::modules::user_token_db::connect_db().unwrap();
+        tokens
+            .execute(
+                "INSERT INTO user_tokens (id, token, username, expires_type, created_at, updated_at)
+                 VALUES ('fixture', 'synthetic-retention-token', 'retention-test', 'never', ?1, ?1)",
+                [now],
+            )
+            .unwrap();
+        for (id, timestamp) in [
+            ("expired", now - 8 * 86_400),
+            ("retained", now - 6 * 86_400),
+        ] {
+            let mut log = sample_log(id, 0);
+            log.timestamp = timestamp * 1000;
+            save_log(log).unwrap();
+            security.execute("INSERT INTO ip_access_logs (id, client_ip, timestamp, blocked) VALUES (?1, '192.0.2.1', ?2, 0)", params![id, timestamp]).unwrap();
+            tokens.execute("INSERT INTO token_usage_logs (id, token_id, request_time) VALUES (?1, 'fixture', ?2)", params![id, timestamp]).unwrap();
+        }
+        crate::proxy::monitor::apply_log_retention(&proxy.log_retention);
+        assert!(get_log_detail("expired").is_err());
+        assert!(get_log_detail("retained").is_ok());
+        let retained_ip: String = security
+            .query_row("SELECT id FROM ip_access_logs", [], |row| row.get(0))
+            .unwrap();
+        let retained_token: String = tokens
+            .query_row("SELECT id FROM token_usage_logs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(retained_ip, "retained");
+        assert_eq!(retained_token, "retained");
+    }
+
+    #[test]
     fn prompt_log_disk_budget_cleanup_and_live_config_reload() {
         use crate::proxy::monitor::prompt_log_tests::{sample_log, TestDataDir};
         let _dir = TestDataDir::new();
@@ -3197,6 +3323,7 @@ mod retention_tests {
                 .max_disk_mb,
             1024
         );
+        config.proxy.log_body_enabled = true;
         config.proxy.log_retention.max_disk_mb = 8;
         config.proxy.log_retention.max_storage_gb = 0.0;
         crate::modules::config::save_app_config(&config).unwrap();

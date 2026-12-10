@@ -144,13 +144,16 @@ pub(crate) mod prompt_log_tests {
             capture_health_logs: Arc::new(AtomicBool::new(false)),
             app_handle: None,
         };
+        let mut config = crate::modules::config::load_app_config().unwrap();
+        config.proxy.log_body_enabled = true;
+        crate::modules::config::save_app_config(&config).unwrap();
         let log = sample_log("detail", 4096);
         let response = log.response_body.clone();
         monitor.log_request(log).await;
         let _finished = LOG_WRITERS.acquire_many(4).await.unwrap();
         let logs = monitor.logs.read().await;
         assert!(logs[0].request_body.is_none() && logs[0].response_body.is_none());
-        assert_eq!(logs[0].error.as_ref().unwrap().chars().count(), 1024);
+        assert_eq!(logs[0].error.as_deref(), Some("HTTP 500"));
         let detail = crate::modules::proxy_db::get_log_detail("detail").unwrap();
         assert_eq!(detail.response_body, response);
         assert_eq!(
@@ -217,7 +220,9 @@ impl ProxyRequestLog {
             id: self.id.clone(),
             timestamp: self.timestamp,
             method: self.method.clone(),
-            url: self.url.clone(),
+            url: crate::proxy::payload_audit::redact_log_content(
+                self.url.split(['?', '#']).next().unwrap_or_default(),
+            ),
             status: self.status,
             duration: self.duration,
             model: self.model.clone(),
@@ -225,16 +230,16 @@ impl ProxyRequestLog {
             upstream_model: self.upstream_model.clone(),
             account_email: self.account_email.clone(),
             client_ip: self.client_ip.clone(),
-            error: self
-                .error
-                .as_ref()
-                .map(|error| error.chars().take(1024).collect()),
+            error: self.error.as_ref().map(|_| format!("HTTP {}", self.status)),
             request_body: None,
             upstream_request_body: None,
             response_body: None,
             request_headers: None,
             upstream_request_headers: None,
-            response_headers: self.response_headers.clone(),
+            response_headers: self
+                .response_headers
+                .as_deref()
+                .and_then(crate::proxy::payload_audit::log_timing_headers),
             input_tokens: self.input_tokens,
             output_tokens: self.output_tokens,
             cached_tokens: self.cached_tokens,
@@ -422,6 +427,37 @@ pub fn health_log_capture_enabled_by_env() -> bool {
         .unwrap_or(false)
 }
 
+pub(crate) fn apply_log_retention(policy: &crate::proxy::config::LogRetentionConfig) {
+    let days = policy.retention_days();
+    for (kind, result) in [
+        (
+            "request",
+            crate::modules::proxy_db::apply_retention(policy).map(|(_, rows)| rows),
+        ),
+        (
+            "IP access",
+            crate::modules::security_db::cleanup_old_ip_logs(days),
+        ),
+        (
+            "token usage",
+            crate::modules::user_token_db::cleanup_old_usage_logs(days),
+        ),
+    ] {
+        match result {
+            Ok(deleted) if deleted > 0 => tracing::info!(kind, deleted, "Expired log rows removed"),
+            Err(error) => tracing::error!(kind, %error, "Log retention failed"),
+            _ => {}
+        }
+    }
+}
+
+fn apply_configured_log_retention() {
+    match crate::modules::config::load_app_config() {
+        Ok(config) => apply_log_retention(&config.proxy.log_retention),
+        Err(error) => tracing::error!(%error, "Log retention skipped: configuration unavailable"),
+    }
+}
+
 impl ProxyMonitor {
     pub fn new(max_logs: usize, app_handle: Option<tauri::AppHandle>) -> Self {
         // Initialize DB
@@ -430,24 +466,8 @@ impl ProxyMonitor {
         }
 
         let thinking_days = crate::proxy::config::get_thinking_retention_days() as i64;
-        let retention = crate::modules::config::load_app_config()
-            .map(|config| config.proxy.log_retention)
-            .unwrap_or_default();
         tokio::task::spawn_blocking(move || {
-            match crate::modules::proxy_db::apply_retention(&retention) {
-                Ok((cleared, deleted)) => {
-                    if cleared > 0 || deleted > 0 {
-                        tracing::info!(
-                            "Proxy log retention: cleared {} bodies, deleted {} rows",
-                            cleared,
-                            deleted
-                        );
-                    }
-                }
-                Err(e) => {
-                    tracing::error!("Failed to cleanup old logs: {}", e);
-                }
-            }
+            apply_configured_log_retention();
             match crate::modules::proxy_db::cleanup_old_thinking_records(thinking_days) {
                 Ok(deleted) => {
                     if deleted > 0 {
@@ -474,35 +494,18 @@ impl ProxyMonitor {
             loop {
                 interval.tick().await;
                 let thinking_days = crate::proxy::config::get_thinking_retention_days() as i64;
-                let retention = crate::modules::config::load_app_config()
-                    .map(|config| config.proxy.log_retention)
-                    .unwrap_or_default();
                 let result = tokio::task::spawn_blocking(move || {
-                    let retention_res = crate::modules::proxy_db::apply_retention(&retention);
+                    apply_configured_log_retention();
                     let thinking_res =
                         crate::modules::proxy_db::cleanup_old_thinking_records(thinking_days);
                     crate::modules::logger::sync_internal_error_log_budget_from_config();
                     let error_log_res =
                         crate::modules::logger::apply_internal_error_log_retention();
-                    (retention_res, thinking_res, error_log_res)
+                    (thinking_res, error_log_res)
                 })
                 .await;
                 match result {
-                    Ok((retention_res, thinking_res, error_log_res)) => {
-                        match retention_res {
-                            Ok((cleared, deleted)) => {
-                                if cleared > 0 || deleted > 0 {
-                                    tracing::info!(
-                                        "Proxy log retention: cleared {} bodies, deleted {} rows",
-                                        cleared,
-                                        deleted
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                tracing::error!("Failed to apply proxy log retention: {}", error)
-                            }
-                        }
+                    Ok((thinking_res, error_log_res)) => {
                         if let Ok(deleted) = thinking_res {
                             if deleted > 0 {
                                 tracing::info!(
@@ -594,7 +597,12 @@ impl ProxyMonitor {
         if !self.is_enabled() {
             return;
         }
-        tracing::info!("[Monitor] Logging request: {} {}", log.method, log.url);
+        let summary = log.summary();
+        tracing::info!(
+            "[Monitor] Logging request: {} {}",
+            summary.method,
+            summary.url
+        );
         // 封禁探针是后台健康探测，不属于业务请求：保留流量日志供排障，但不计入成功率统计。
         let is_health_probe = log.protocol.as_deref() == Some("ban_probe");
         if !is_health_probe {
@@ -607,7 +615,6 @@ impl ProxyMonitor {
             }
         }
 
-        let summary = log.summary();
         // Add only the same summary used by the frontend to memory.
         {
             let mut logs = self.logs.write().await;

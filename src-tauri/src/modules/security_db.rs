@@ -371,8 +371,10 @@ pub fn cleanup_old_ip_logs(days: i64) -> Result<usize, String> {
         )
         .map_err(|e| e.to_string())?;
 
-    // VACUUM to reclaim space
-    conn.execute("VACUUM", []).map_err(|e| e.to_string())?;
+    // A periodic retention tick with no eligible records must not rewrite the database.
+    if deleted >= 500 {
+        conn.execute("VACUUM", []).map_err(|e| e.to_string())?;
+    }
 
     Ok(deleted)
 }

@@ -73,6 +73,18 @@ pub fn connect_db() -> Result<Connection, String> {
     Ok(conn)
 }
 
+pub(crate) fn cleanup_old_usage_logs(days: i64) -> Result<usize, String> {
+    let conn = connect_db()?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|e| e.to_string())?;
+    let cutoff = Utc::now().timestamp() - days * 86_400;
+    conn.execute(
+        "DELETE FROM token_usage_logs WHERE request_time < ?1",
+        [cutoff],
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// 初始化数据库
 pub fn init_db() -> Result<(), String> {
     let conn = connect_db()?;

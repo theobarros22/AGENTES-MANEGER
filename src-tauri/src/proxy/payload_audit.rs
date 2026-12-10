@@ -121,6 +121,103 @@ fn is_sensitive_name(name: &str) -> bool {
         .any(|part| n.contains(part) && !(*part == "token" && is_token_metric_name(&n)))
 }
 
+const LOG_REDACTION: &str = "***REDACTED***";
+
+fn redact_log_text(text: &str) -> String {
+    use once_cell::sync::Lazy;
+    use regex::Regex;
+
+    static SENSITIVE_TEXT: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(concat!(
+            r"(?i)\bBearer[ \t]+[A-Z0-9._~+/-]{8,}=*",
+            r"|\b(?:sk-|AIza|ghp_|github_pat_|xox[baprs]-)[A-Z0-9_-]{8,}\b",
+            r"|[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,}\b",
+        ))
+        .expect("valid static privacy log redaction pattern")
+    });
+    // Allow the same labeled credentials in text, SSE error strings and truncated JSON.
+    static LABELED_SECRET: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(concat!(
+            r#"(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password)"#,
+            r#"["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|"(?:\\.|[^"\\\r\n])*|'[^'\r\n]*'?|[^\s,;'"}]+)"#,
+        )).expect("valid static log credential field pattern")
+    });
+    let normalized = LABELED_SECRET.replace_all(text, "${1}\"***REDACTED***\"");
+    SENSITIVE_TEXT
+        .replace_all(&normalized, LOG_REDACTION)
+        .into_owned()
+}
+
+fn redact_log_json(value: &mut Value) {
+    match value {
+        Value::Object(entries) => {
+            for (name, mut value) in std::mem::take(entries) {
+                if is_sensitive_name(&name) {
+                    value = Value::String(LOG_REDACTION.into());
+                } else {
+                    redact_log_json(&mut value);
+                }
+                entries.insert(redact_log_text(&name), value);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(redact_log_json),
+        Value::String(text) => *text = redact_log_text(text),
+        _ => {}
+    }
+}
+
+/// Structured fields and free-form content carry different kinds of sensitive data.
+pub(crate) fn redact_log_content(raw: &str) -> String {
+    if let Ok(mut json) = serde_json::from_str::<Value>(raw) {
+        redact_log_json(&mut json);
+        return json.to_string();
+    }
+
+    redact_log_text(raw)
+}
+
+/// Retain only numeric timing metadata from headers when body capture is disabled.
+pub(crate) fn log_timing_headers(raw: &str) -> Option<String> {
+    let mut value = serde_json::from_str::<Value>(raw).ok()?;
+    let headers = value.as_object_mut()?;
+    headers.retain(|name, value| {
+        name.starts_with("x-timing-")
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+            && value
+                .as_str()
+                .and_then(|value| value.parse::<f64>().ok())
+                .is_some_and(f64::is_finite)
+    });
+    (!headers.is_empty()).then(|| value.to_string())
+}
+
+#[cfg(test)]
+mod privacy_log_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn privacy_log_redactor_preserves_nonsensitive_content() {
+        let raw = r#"{"input_tokens":27,"message":"Compare two sites: api_key=fake-assignment; use billing@example.invalid and bearer sample-token. Keep this sentence."}"#;
+        let actual: Value = serde_json::from_str(&redact_log_content(raw)).unwrap();
+        assert_eq!(actual["input_tokens"], 27);
+        let message = actual["message"].as_str().unwrap();
+        assert!(message.contains("Keep this sentence."));
+        for value in ["fake-assignment", "example.invalid", "sample-token"] {
+            assert!(!message.contains(value));
+        }
+        assert_eq!(
+            redact_log_content("Bearer of the flag is a title."),
+            "Bearer of the flag is a title."
+        );
+        assert_eq!(redact_log_content("input_tokens=27"), "input_tokens=27");
+        assert!(
+            redact_log_content("data: {\"apiKey\":\"fake-frame-key\"}\n\n").contains(LOG_REDACTION)
+        );
+    }
+}
+
 pub fn redact_header_value(name: &str, value: &str) -> String {
     if !is_sensitive_name(name) {
         return value.to_string();
