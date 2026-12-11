@@ -8,6 +8,7 @@ import ApiProxy from './pages/ApiProxy';
 import Monitor from './pages/Monitor';
 import TokenStats from './pages/TokenStats';
 import Security from './pages/Security';
+import UiGenerator from './pages/UiGenerator';
 import ThemeManager from './components/common/ThemeManager';
 import ZoomManager from './components/common/ZoomManager';
 import UserToken from './pages/UserToken';
@@ -73,6 +74,10 @@ const router = createBrowserRouter([
       {
         path: 'apikey-fun',
         element: <ApiKeyFun />,
+      },
+      {
+        path: 'ui-generator',
+        element: <UiGenerator />,
       },
       {
         path: 'security',

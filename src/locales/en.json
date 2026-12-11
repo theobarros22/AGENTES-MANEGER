@@ -113,7 +113,8 @@
         "apikey_fun": "Transit Station",
         "logout": "Logout",
         "more": "More",
-        "mini_view": "Mini View"
+        "mini_view": "Mini View",
+        "ui_generator": "UI Generator"
     },
     "dashboard": {
         "hello": "Welcome",
@@ -2851,5 +2852,28 @@
         "session_unbind_title": "Session Unbind & Cache Reset Notice: ",
         "session_unbind_desc": "Activating will automatically unbind existing sessions and reset prompt caches, allowing ongoing conversations to seamlessly switch to target accounts. Because the upstream prompt cache must be rebuilt on the new account, we recommend compressing your context (e.g. /compact) beforehand if you wish to avoid heavy initial quota consumption.",
         "exit_button": "Manual Exit & Restore"
+    },
+    "ui_generator": {
+        "title": "UI Generator",
+        "subtitle": "Describe a page or give a reference site. The gateway generates a single HTML file, with no external servers.",
+        "model": "Model",
+        "no_models": "No models available",
+        "prompt": "What to build",
+        "change_request": "What to change",
+        "prompt_placeholder": "E.g.: landing page for a barbershop with prices, testimonials and a booking button",
+        "change_placeholder": "E.g.: replace the hero with a carousel and round the buttons",
+        "reference": "Reference site (optional)",
+        "generate": "Generate page",
+        "refine": "Apply change",
+        "generating": "Generating…",
+        "new_page": "New page",
+        "versions": "Versions",
+        "empty_versions": "Nothing generated yet.",
+        "preview": "Preview",
+        "code": "Code",
+        "copy": "Copy",
+        "download": "Download .html",
+        "copied": "HTML copied",
+        "empty_preview": "The preview shows up here. Requires the proxy running and at least one active account."
     }
 }

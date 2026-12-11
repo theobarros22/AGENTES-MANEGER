@@ -970,6 +970,7 @@ impl AxumServer {
             .route("/system/open-folder", post(admin_open_folder))
             .route("/proxy/stats", get(admin_get_proxy_stats))
             .route("/proxy/test-model", post(admin_test_model))
+            .route("/ui-generator/generate", post(admin_ui_generator_generate))
             .route("/logs", get(admin_get_proxy_logs_filtered))
             .route("/logs/count", get(admin_get_proxy_logs_count_filtered))
             .route("/logs/disk-size", get(admin_get_proxy_db_disk_size))
@@ -7434,4 +7435,16 @@ mod stats_query_deserialization_tests {
             (Some("daily".to_string()), Some(1_700_000_300))
         );
     }
+}
+
+/// Gerador de UI (inspirado no open-lovable): mesmo contrato do comando Tauri `ui_generator_generate`.
+async fn admin_ui_generator_generate(
+    State(state): State<AppState>,
+    Json(payload): Json<crate::modules::ui_generator::UiGenerateRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let api_key = state.security.read().await.api_key.clone();
+    crate::modules::ui_generator::generate(state.port, &api_key, payload)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error })))
 }

@@ -1075,6 +1075,7 @@ pub fn run() {
             commands::proxy::get_thinking_store_count,
             commands::proxy::get_proxy_db_disk_size,
             commands::proxy::test_model_connectivity,
+            modules::ui_generator::ui_generator_generate,
             commands::proxy::generate_api_key,
             commands::proxy::reload_proxy_accounts,
             commands::proxy::update_model_mapping,

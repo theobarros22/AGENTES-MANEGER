@@ -113,7 +113,8 @@
         "apikey_fun": "ApiKey.fun",
         "logout": "Sair",
         "more": "More",
-        "mini_view": "Mini View"
+        "mini_view": "Mini View",
+        "ui_generator": "Gerador de UI"
     },
     "dashboard": {
         "hello": "Olá",
@@ -2524,5 +2525,28 @@
         "confirm": "Limpar Agora",
         "cancel": "Cancelar",
         "success": "Cache dos blocos de pensamento limpo com sucesso e será recriado automaticamente."
+    },
+    "ui_generator": {
+        "title": "Gerador de UI",
+        "subtitle": "Descreva uma página ou informe um site de referência. O gateway gera um HTML único, sem servidores externos.",
+        "model": "Modelo",
+        "no_models": "Nenhum modelo disponível",
+        "prompt": "O que gerar",
+        "change_request": "O que mudar",
+        "prompt_placeholder": "Ex.: landing page de uma barbearia com preços, depoimentos e botão de agendar",
+        "change_placeholder": "Ex.: troque o hero por um carrossel e deixe os botões arredondados",
+        "reference": "Site de referência (opcional)",
+        "generate": "Gerar página",
+        "refine": "Aplicar mudança",
+        "generating": "Gerando…",
+        "new_page": "Nova página",
+        "versions": "Versões",
+        "empty_versions": "Nada gerado ainda.",
+        "preview": "Prévia",
+        "code": "Código",
+        "copy": "Copiar",
+        "download": "Baixar .html",
+        "copied": "HTML copiado",
+        "empty_preview": "A prévia aparece aqui. Requer o proxy em execução e ao menos uma conta ativa."
     }
 }
