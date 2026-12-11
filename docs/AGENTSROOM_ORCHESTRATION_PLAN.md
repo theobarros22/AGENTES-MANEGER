@@ -72,7 +72,7 @@ A ação de iniciar uma tarefa passa pelo coordenador do quadro. O binário incl
 1. Um ticket é atribuído a uma equipe ou um briefing é enviado diretamente à equipe. O início pelo agente pode gerar um cartão de autorização. O contrato publicado no pacote distingue a aprovação, a espera e a ausência de início.
 2. O runner abre uma execução com identidade própria, estado e referência de Git. Quando o ticket exige worktree, o diretório de trabalho da execução é preparado. Versões recentes registram o estado do run sob o projeto, de forma que limpar o worktree não elimine o histórico da execução.
 3. A primeira etapa recebe o briefing e as instruções do papel. A etapa seguinte pode receber o relato anterior, acessar o diff, ler o caderno compartilhado e consultar a sua caixa de entrada.
-4. O fabricante descreve duas modalidades. Em um fluxo por passagem de etapas, os nós avançam conforme os critérios do grafo e podem reutilizar uma sessão na volta para correção. Em uma equipe por mensagens, os agentes permanecem disponíveis e trocam solicitações; uma nota pode ser direcionada a outro membro. Há ainda troca de papel no mesmo contexto para fluxos configurados dessa forma. [Descrição oficial de Teams](https://agentsroom.dev/features/teams).
+4. No modo **Relay**, uma sessão percorre as etapas e assume os papéis sucessivos no mesmo contexto. No modo **Team**, cada papel tem sua própria sessão e pode trocar mensagens conforme as conexões do grafo ou em comunicação livre, de acordo com a configuração. A passagem automática ou manual é uma opção da etapa. [Descrição oficial de Teams](https://agentsroom.dev/features/teams)
 
 ### A entrega entre etapas
 
@@ -114,7 +114,7 @@ Os estados do run incluem `pending`, `running`, `awaiting-handoff`, `awaiting-us
 |---|---|---|
 | **P0** | Projetos e fila | Começar na área de agentes nativos prevista na PR #5. O painel mostra projeto, tarefa, etapa, executor, motivo de espera e a próxima decisão. |
 | **P0** | Checkout por tarefa de escrita | Registrar a raiz canônica, a worktree, o branch e o SHA base antes de iniciar o CLI. O serviço de agentes recebe o diretório resolvido e a identidade do perfil selecionado. |
-| **P0** | Entrega com provas | O implementador registra o resumo e os artefatos. A camada supervisora registra código de saída, timeout, duração e referência ao log do comando de verificação. |
+| **P0** | Entrega com provas | O implementador registra o resumo e os artefatos. O supervisor executa a verificação em um checkout exclusivo do SHA entregue e registra esse SHA junto ao código de saída, timeout, duração e referência ao log. |
 | **P0** | Revisão vinculada ao SHA | O cartão de revisão mostra o diff, o commit entregue e o resultado dos testes. A integração exige decisão explícita de um ator autorizado para o SHA que será integrado. |
 | **P1** | Caixa de decisões e mensagens | Persistir a mensagem ou a decisão antes de avisar o destinatário. Vincular ao projeto, à tarefa e à execução. Mostrar fila, entrega e leitura como fatos distintos. |
 | **P1** | Continuidade | Reconciliar a sessão pelo identificador nativo quando disponível. Registrar retomada, nova tentativa ou handover para outra sessão com a origem do contexto. |
@@ -161,7 +161,7 @@ flowchart LR
 
 **Isolamento.** A worktree delimita arquivos do ticket. A política de capacidades do executor define o acesso a arquivos, comandos e destinos. Revisores recebem o diff e as ferramentas de verificação pertinentes. Contas e credenciais ficam referenciadas pelo identificador do perfil.
 
-**Revisão.** Mensagens de terminal e do agente podem explicar o progresso. A aprovação usa o resultado de verificação registrado pelo supervisor, a referência do artefato e o SHA. Uma alteração posterior gera nova revisão. Limites de ciclos encerram a repetição em um estado acionável, com histórico para inspeção.
+**Revisão.** Mensagens de terminal e do agente podem explicar o progresso. Antes do teste, o supervisor cria um checkout exclusivo e limpo do SHA entregue. Durante a verificação, as fontes versionadas permanecem fixas e as saídas são gravadas no diretório de evidências. O supervisor confirma o SHA e a integridade das fontes antes de aceitar o resultado. A aprovação vincula a decisão a esse resultado, à referência do artefato e ao SHA testado. Uma alteração posterior gera nova revisão e nova verificação. Limites de ciclos encerram a repetição em um estado acionável, com histórico para inspeção.
 
 ~~~mermaid
 stateDiagram-v2
@@ -210,6 +210,7 @@ Identificações e valores ilustrativos do contrato proposto.
   "checks": [
     {
       "name": "sincronia-exportada",
+      "testedSha": "<sha-entregue>",
       "status": "passed",
       "resultRef": "artefatos/resultado-sincronia.json"
     }
@@ -223,7 +224,7 @@ Identificações e valores ilustrativos do contrato proposto.
 1. **Projetar a fila e a revisão a partir dos estados do supervisor.** Começar com um projeto e um executor de teste. O operador deve identificar o ticket, a tentativa em execução, o motivo da espera e a ação disponível sem ler o terminal inteiro.
 2. **Amarrar execução e Git.** Preparar a worktree, verificar o SHA de base antes do lançamento e publicar o diff no cartão. Duas tarefas simultâneas do mesmo repositório devem gerar worktrees e diffs atribuíveis.
 3. **Comprovar o caminho de erro.** Executar um teste controlado que falha, registrar seu código de saída e abrir uma correção. Quando o implementador envia um relato positivo mas o comando falha, a verificação continua marcada como falha.
-4. **Amarrar autorização à versão.** Aprovar um SHA, alterar o checkout e confirmar que a decisão anterior não cobre a versão nova. Testar que a confirmação repetida não duplica a transição.
+4. **Amarrar teste e autorização à versão.** Iniciar o teste para um SHA enquanto a worktree do implementador contém alterações locais, e verificar que o supervisor usa a árvore limpa daquele SHA. Após a aprovação, mudar o commit e exigir um novo teste e uma nova decisão. Conferir que repetir a mesma confirmação gera uma única transição.
 5. **Reconciliar após reinício.** Derrubar o processo de teste entre o lançamento e o recibo. Ao voltar, identificar a sessão ou exibir o vínculo incerto. Uma mensagem pendente de revisão deve conservar o mesmo ID.
 6. **Validar o limite de serviço.** Simular um evento de quota. Confirmar o estado, o motivo e o vínculo com o perfil original. A verificação local deve usar um executor de teste, sem consumir a franquia de uma conta real.
 7. **Medir o piloto.** Registrar o tempo para encontrar a próxima ação, o tempo até a revisão, a quantidade de passagens manuais e os reinícios recuperados. Usar esses dados para priorizar a caixa persistente e a configuração de equipes.
