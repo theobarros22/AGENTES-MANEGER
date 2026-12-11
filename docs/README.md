@@ -14,4 +14,5 @@ This folder contains developer-focused documentation (architecture, implementati
 - [`docs/zai/notes.md`](zai/notes.md) — research notes, constraints, and future follow-ups (budget/usage, additional endpoints).
 
 ## Agent Integrations
+- [AgentsRoom research and AGENTES-MANEGER orchestration plan (pt-BR)](AGENTSROOM_ORCHESTRATION_PLAN.md) — implementation reference for project queues, worktrees, verified handoffs, and review.
 - [`docs/jeikcode_integration.md`](jeikcode_integration.md) — JeikCode integration guide, one-click synchronization, configuration options, and KV-cache optimization.
