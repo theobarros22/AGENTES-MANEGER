@@ -1,4 +1,4 @@
-import { Clock, Lock, Sparkles } from 'lucide-react';
+import { Clock, Layers, Lock } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../utils/cn';
@@ -51,25 +51,26 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
             : '';
         return [titleLine, pctLine, timeLine].filter(Boolean).join(' | ') + models;
     };
-    const Icon = summary.key === 'gemini' || summary.key === 'argon' ? Gemini.Color : Sparkles;
+    // Icons take the text color: the mono Gemini mark, a plain glyph for the Claude & GPT pool.
+    const Icon = summary.key === 'gemini' || summary.key === 'argon' ? Gemini : Layers;
 
     const getBgColorClass = (p: number) => {
         const color = getQuotaColor(p);
         switch (color) {
-            case 'success': return 'bg-emerald-500';
+            case 'success': return 'bg-night-400 dark:bg-night-500';
             case 'warning': return 'bg-amber-500';
             case 'error': return 'bg-rose-500';
-            default: return 'bg-gray-500';
+            default: return 'bg-night-400';
         }
     };
 
     const getTextColorClass = (p: number) => {
         const color = getQuotaColor(p);
         switch (color) {
-            case 'success': return 'text-emerald-600 dark:text-emerald-400';
+            case 'success': return 'text-night-950 dark:text-night-100';
             case 'warning': return 'text-amber-600 dark:text-amber-400';
             case 'error': return 'text-rose-600 dark:text-rose-400';
-            default: return 'text-gray-500';
+            default: return 'text-night-500';
         }
     };
 
@@ -77,9 +78,8 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
         if (!time) return 'text-gray-300 dark:text-gray-600';
         const color = getTimeRemainingColor(time);
         switch (color) {
-            case 'success': return 'text-emerald-600 dark:text-emerald-400';
             case 'warning': return 'text-amber-600 dark:text-amber-400';
-            default: return 'text-blue-600 dark:text-blue-400';
+            default: return 'text-night-500';
         }
     };
 
@@ -89,7 +89,7 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
             {fiveHour !== undefined && (
                 <div
                     className={cn(
-                        "relative min-h-[26px] py-1 flex items-center px-1.5 rounded-md overflow-hidden border border-gray-100/50 dark:border-white/5 bg-gray-50/30 dark:bg-white/5 group/quota transition-all",
+                        "relative min-h-[26px] py-1 flex items-center px-1.5 rounded-md overflow-hidden border border-night-950/[0.06] dark:border-white/[0.06] bg-night-50/60 dark:bg-white/[0.02] group/quota transition-colors",
                         isUnavailable && "border-rose-400/70 dark:border-rose-500/70 bg-rose-50/80 dark:bg-rose-950/30 ring-rose-400/30"
                     )}
                     title={summary.isWeeklyExhausted ? t('accounts.weekly_exhausted_tooltip') : formatTooltip('5h')}
@@ -98,7 +98,7 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
                     <div className="absolute inset-0 overflow-hidden pointer-events-none">
                         <div
                             className={cn(
-                                "h-full transition-all duration-700 ease-out opacity-15 dark:opacity-20",
+                                "h-full transition-[width] duration-500 ease-out opacity-[0.14] dark:opacity-[0.16]",
                                 isUnavailable ? "bg-rose-500" : getBgColorClass(fiveHourPercentage)
                             )}
                             style={{ width: `${fiveHourPercentage}%` }}
@@ -109,12 +109,12 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
                     <div className="relative z-10 w-full flex items-center text-[11px] font-mono tabular-nums leading-none gap-1.5">
                         {/* Title + Icon */}
                         <span className={cn(
-                            "flex-1 min-w-0 text-gray-700 dark:text-gray-200 font-bold truncate text-left flex items-center gap-1",
+                            "flex-1 min-w-0 font-sans text-night-700 dark:text-night-300 truncate text-left flex items-center gap-1.5",
                             isUnavailable && "text-rose-700 dark:text-rose-300"
                         )}>
-                            <Icon size={12} className="shrink-0" aria-hidden="true" />
+                            <Icon size={12} className="shrink-0 text-night-500" aria-hidden="true" />
                             <span className="truncate">{label}</span>
-                            <span className="text-[10px] font-semibold text-gray-700 dark:text-gray-200 shrink-0">5H</span>
+                            <span className="text-[10px] text-night-500 shrink-0">5H</span>
                         </span>
 
                         {/* Reset Time */}
@@ -125,13 +125,13 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
                                     {formatTimeRemaining(fiveHour.resetTime)}
                                 </span>
                             ) : (
-                                <span className="text-gray-600 dark:text-gray-400 italic">N/A</span>
+                                <span className="text-night-500">N/A</span>
                             )}
                         </div>
 
                         {/* Percentage */}
                         <span className={cn(
-                            "text-right font-bold tabular-nums transition-colors flex items-center justify-end gap-0.5 shrink-0 min-w-[34px]",
+                            "text-right font-medium tabular-nums transition-colors flex items-center justify-end gap-0.5 shrink-0 min-w-[34px]",
                             isUnavailable ? "text-rose-700 dark:text-rose-300" : getTextColorClass(fiveHourPercentage)
                         )}>
                             {isProtected && (
@@ -147,8 +147,8 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
             {weekly && (
                 <div
                     className={cn(
-                        "relative min-h-[26px] py-1 flex items-center px-1.5 rounded-md overflow-hidden border border-gray-100/50 dark:border-white/5 bg-gray-50/30 dark:bg-white/5 group/quota transition-all",
-                        summary.key === 'argon' && !isUnavailable && "border-indigo-300/50 dark:border-indigo-700/40 bg-indigo-50/25 dark:bg-indigo-950/25",
+                        "relative min-h-[26px] py-1 flex items-center px-1.5 rounded-md overflow-hidden border border-night-950/[0.06] dark:border-white/[0.06] bg-night-50/60 dark:bg-white/[0.02] group/quota transition-colors",
+                        summary.key === 'argon' && !isUnavailable && "border-signal-500/20",
                         summary.isWeeklyExhausted && "border-rose-400/70 dark:border-rose-500/70 bg-rose-50/80 dark:bg-rose-950/30 ring-rose-400/30",
                         fiveHour === undefined && isUnavailable && "border-rose-400/70 dark:border-rose-500/70 bg-rose-50/80 dark:bg-rose-950/30 ring-rose-400/30"
                     )}
@@ -158,7 +158,7 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
                     <div className="absolute inset-0 overflow-hidden pointer-events-none">
                         <div
                             className={cn(
-                                "h-full transition-all duration-700 ease-out opacity-15 dark:opacity-20",
+                                "h-full transition-[width] duration-500 ease-out opacity-[0.14] dark:opacity-[0.16]",
                                 summary.isWeeklyExhausted ? "bg-rose-500" : getBgColorClass(weeklyPercentage)
                             )}
                             style={{ width: `${weeklyPercentage}%` }}
@@ -168,13 +168,13 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
                     {/* Content */}
                     <div className="relative z-10 w-full flex items-center text-[11px] font-mono tabular-nums leading-none gap-1.5">
                         <span className={cn(
-                            "flex-1 min-w-0 text-gray-700 dark:text-gray-200 font-bold truncate text-left flex items-center gap-1",
+                            "flex-1 min-w-0 font-sans text-night-700 dark:text-night-300 truncate text-left flex items-center gap-1.5",
                             (summary.isWeeklyExhausted || (fiveHour === undefined && isUnavailable)) && "text-rose-700 dark:text-rose-300"
                         )}>
                             {/* 统一展示图标、分组名称与周配额标识 */}
-                            <Icon size={12} className="shrink-0" aria-hidden="true" />
+                            <Icon size={12} className="shrink-0 text-night-500" aria-hidden="true" />
                             <span className="truncate">{weeklyLabel}</span>
-                            <span className="text-[10px] font-semibold text-gray-700 dark:text-gray-200 shrink-0">
+                            <span className="text-[10px] text-night-500 shrink-0">
                                 {t('accounts.quota_window_weekly_short', '周配额')}
                             </span>
                             {weekly.cycleTokens !== undefined && weekly.cycleTokens !== null && weekly.cycleTokens > 0 && (
@@ -185,9 +185,9 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
                             )}
                             {summary.key === 'argon' && (
                                 <span className="hidden sm:inline-flex items-center gap-1 shrink-0 ml-0.5">
-                                    <span className="text-[9px] px-1 py-0.2 rounded bg-purple-500/15 text-purple-700 dark:text-purple-300 font-bold">High</span>
-                                    <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-bold">Med</span>
-                                    <span className="text-[9px] px-1 py-0.2 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 font-bold">Low</span>
+                                    <span className="keycap !h-4 !text-[9px]">High</span>
+                                    <span className="keycap !h-4 !text-[9px]">Med</span>
+                                    <span className="keycap !h-4 !text-[9px]">Low</span>
                                 </span>
                             )}
                         </span>
@@ -200,13 +200,13 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
                                     {formatTimeRemaining(weekly.resetTime)}
                                 </span>
                             ) : (
-                                <span className="text-gray-600 dark:text-gray-400 italic">N/A</span>
+                                <span className="text-night-500">N/A</span>
                             )}
                         </div>
 
                         {/* Percentage */}
                         <span className={cn(
-                            "text-right font-bold tabular-nums transition-colors flex items-center justify-end gap-0.5 shrink-0 min-w-[34px]",
+                            "text-right font-medium tabular-nums transition-colors flex items-center justify-end gap-0.5 shrink-0 min-w-[34px]",
                             summary.isWeeklyExhausted ? "text-rose-700 dark:text-rose-300" : getTextColorClass(weeklyPercentage)
                         )}>
                             {fiveHour === undefined && isProtected && (
