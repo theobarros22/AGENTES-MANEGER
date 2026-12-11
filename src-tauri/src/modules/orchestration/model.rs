@@ -1,0 +1,194 @@
+//! Durable records of the P0 orchestration pilot (docs/AGENTSROOM_ORCHESTRATION_PLAN.md §8).
+//!
+//! Project, task (run), delivery, check, decision and event are distinct records. A decision
+//! always names the SHA it applies to, and a check always names the SHA it actually tested.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    /// Canonical Git root (`git rev-parse --show-toplevel`, canonicalized).
+    pub repo_root: String,
+    /// Ref resolved to the base SHA when a task starts (e.g. `main`, `HEAD`).
+    pub base_ref: String,
+    /// Verification authorized for this project; runs in a clean checkout of the delivered SHA.
+    pub verify_command: String,
+    /// Test executor command run inside the task worktree. Empty = external executor that
+    /// delivers through the `deliver` action (e.g. the native supervisor from PR #5 later).
+    #[serde(default)]
+    pub executor_command: String,
+    pub verify_timeout_secs: u64,
+    pub executor_timeout_secs: u64,
+    pub max_attempts: u32,
+    /// Only explicit review decisions bound to a SHA may promote a task to integration.
+    pub integration_policy: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Queued,
+    Running,
+    Verifying,
+    InReview,
+    Fixing,
+    Ready,
+    Integrated,
+    Uncertain,
+    Blocked,
+}
+
+impl Stage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Stage::Queued => "Fila",
+            Stage::Running => "Em execução",
+            Stage::Verifying => "Verificando",
+            Stage::InReview => "Em revisão",
+            Stage::Fixing => "Em correção",
+            Stage::Ready => "Pronta para integrar",
+            Stage::Integrated => "Integrada",
+            Stage::Uncertain => "Vínculo a reconciliar",
+            Stage::Blocked => "Bloqueada",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Worktree {
+    pub path: String,
+    pub branch: String,
+    pub base_sha: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Running,
+    Passed,
+    Failed,
+    Timeout,
+    /// The check could not be trusted (checkout mismatch, sources modified, spawn failure).
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+    pub name: String,
+    pub tested_sha: String,
+    pub status: CheckStatus,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+    /// Exclusive detached checkout used for this run (removed afterwards).
+    pub checkout_path: String,
+    /// Result of the pre/post integrity checks of the versioned sources.
+    pub integrity: String,
+    pub log_ref: String,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Delivery {
+    pub id: String,
+    pub schema_version: u32,
+    pub attempt: u32,
+    pub step_id: String,
+    pub base_sha: String,
+    pub head_sha: String,
+    pub summary: String,
+    /// What the implementer claimed. Never used to decide; the measured check decides.
+    pub claimed_status: Option<String>,
+    pub changed_files: Vec<String>,
+    pub diff_stat: String,
+    pub diff_ref: String,
+    pub pending: Vec<String>,
+    pub check: Option<Check>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Choice {
+    Approve,
+    RequestChanges,
+    Integrate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Decision {
+    pub id: String,
+    pub delivery_id: String,
+    pub sha: String,
+    pub actor: String,
+    pub choice: Choice,
+    pub note: String,
+    pub idempotency_key: String,
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub brief: String,
+    pub stage: Stage,
+    pub attempt: u32,
+    /// Who executes: `test:<command>` or `external`.
+    pub executor: String,
+    pub worktree: Option<Worktree>,
+    pub deliveries: Vec<Delivery>,
+    pub decisions: Vec<Decision>,
+    /// Visible cause of the current wait (plan §5: show *why* a run is waiting).
+    pub waiting_reason: String,
+    pub last_reason: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Task {
+    pub fn current_delivery(&self) -> Option<&Delivery> {
+        self.deliveries.last()
+    }
+    pub fn current_delivery_mut(&mut self) -> Option<&mut Delivery> {
+        self.deliveries.last_mut()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    pub seq: u64,
+    pub task_id: String,
+    pub from: Option<Stage>,
+    pub to: Stage,
+    pub reason: String,
+    pub actor: String,
+    pub idempotency_key: Option<String>,
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    pub schema_version: u32,
+    pub projects: Vec<Project>,
+    pub tasks: Vec<Task>,
+    pub events: Vec<Event>,
+    pub next_seq: u64,
+    /// Idempotency key -> recorded response of the first call.
+    pub idempotency: BTreeMap<String, serde_json::Value>,
+}

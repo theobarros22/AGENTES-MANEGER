@@ -852,6 +852,7 @@ impl AxumServer {
             .route("/stats/accounts", get(admin_get_token_stats_by_account))
             .route("/stats/models", get(admin_get_token_stats_by_model))
             .route("/config", get(admin_get_config).post(admin_save_config))
+            .route("/orchestration", post(admin_orchestration))
             .route("/proxy/cli/status", post(admin_get_cli_sync_status))
             .route("/proxy/cli/sync", post(admin_execute_cli_sync))
             .route("/proxy/cli/restore", post(admin_execute_cli_restore))
@@ -7434,4 +7435,20 @@ mod stats_query_deserialization_tests {
             (Some("daily".to_string()), Some(1_700_000_300))
         );
     }
+}
+
+/// P0 orchestration pilot: same action-based contract as the Tauri `orchestration_command`.
+async fn admin_orchestration(
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let payload = payload.get("payload").cloned().unwrap_or(payload);
+    crate::modules::orchestration::execute(payload)
+        .await
+        .map(Json)
+        .map_err(|error| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": error })),
+            )
+        })
 }
