@@ -1041,3 +1041,69 @@ fn start_recovers_from_leftover_worktree_of_an_interrupted_start() {
         git::resolve_commit(&repo, "main").unwrap()
     );
 }
+
+/// Comparar com agentes nativos: os candidatos começam juntos, mas o supervisor nativo só roda
+/// um por vez. Ninguém falha como "ocupado"; cada um espera a vez e entrega.
+#[test]
+fn native_candidates_wait_their_turn_instead_of_failing_busy() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let (_dir, repo, orch) = fixture();
+    let in_flight = Arc::new(AtomicU32::new(0));
+    let max_seen = Arc::new(AtomicU32::new(0));
+    let polls = Arc::new(Mutex::new(std::collections::HashMap::<String, u32>::new()));
+    let (inf, max, pl) = (in_flight.clone(), max_seen.clone(), polls.clone());
+    let bridge: native::Bridge = Arc::new(move |p: Value| match p["action"].as_str().unwrap() {
+        "run" => {
+            let now = inf.fetch_add(1, Ordering::SeqCst) + 1;
+            max.fetch_max(now, Ordering::SeqCst);
+            let cwd = PathBuf::from(p["cwd"].as_str().unwrap());
+            std::fs::write(cwd.join("value.txt"), "2\n").unwrap();
+            Ok(json!({"id": cwd.to_string_lossy()}))
+        }
+        "job" => {
+            let id = p["id"].as_str().unwrap().to_string();
+            let mut m = pl.lock().unwrap();
+            let n = m.entry(id).or_insert(0);
+            *n += 1;
+            if *n < 3 {
+                return Ok(json!({"status": "running", "output": ""}));
+            }
+            inf.fetch_sub(1, Ordering::SeqCst);
+            Ok(json!({"status": "completed", "output": "[output] feito\n"}))
+        }
+        _ => Ok(json!({})),
+    });
+    *native::TEST_BRIDGE.lock().unwrap() = Some((bridge, Duration::from_millis(10)));
+
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Fila", "repoPath": repo, "baseRef": "main",
+               "verifyCommand": VERIFY}),
+    );
+    let cmp = call(
+        &orch,
+        json!({"action": "create_comparison", "projectId": project["id"], "title": "Valor 2",
+               "brief": "Troque para 2", "start": true,
+               "candidates": [{"label": "A", "executorCommand": "native:claude:sonnet"},
+                              {"label": "B", "executorCommand": "native:codex:gpt-x"},
+                              {"label": "C", "executorCommand": "native:claude:opus"}]}),
+    );
+    let ids: Vec<String> = orch
+        .lock_state()
+        .tasks
+        .iter()
+        .filter(|t| t.comparison_id.as_deref() == cmp["id"].as_str())
+        .map(|t| t.id.clone())
+        .collect();
+    assert_eq!(ids.len(), 3);
+    for id in &ids {
+        let v = wait_stage(&orch, id, "in_review");
+        assert_eq!(v["currentDelivery"]["check"]["status"], "passed");
+    }
+    assert_eq!(
+        max_seen.load(Ordering::SeqCst),
+        1,
+        "only one native run at a time"
+    );
+    *native::TEST_BRIDGE.lock().unwrap() = None;
+}
