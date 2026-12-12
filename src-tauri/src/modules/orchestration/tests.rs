@@ -1203,3 +1203,120 @@ fn native_candidates_wait_their_turn_instead_of_failing_busy() {
     );
     *native::TEST_BRIDGE.lock().unwrap() = None;
 }
+
+// ----- Dividir -----------------------------------------------------------------------------
+
+const SPLIT_PLANNER: &str = r#"printf '{"parts":[{"title":"Arquivo A","brief":"crie a.txt"},{"title":"Arquivo B","brief":"crie b.txt"}]}' > "$ORQ_PLAN""#;
+
+const SPLIT_WORKER: &str = r#"
+set -e
+case "$ORQ_BRIEF" in
+  *"Sua parte (1 de 2)"*) f=a.txt ;;
+  *) f=b.txt ;;
+esac
+echo "$f" > "$f"
+git add "$f"
+git -c user.name=w -c user.email=w@local commit -qm "parte $f"
+"#;
+
+/// Both parts write the same file with different content: the merge must stop with a conflict.
+const SPLIT_CLASH: &str = r#"
+set -e
+case "$ORQ_BRIEF" in *"Sua parte (1 de 2)"*) echo um > value.txt ;; *) echo dois > value.txt ;; esac
+git add value.txt
+git -c user.name=w -c user.email=w@local commit -qm "muda value"
+"#;
+
+fn wait_split(orch: &Arc<Orchestrator>, id: &str, status: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let view = call(orch, json!({"action": "get_split", "splitId": id}));
+        if view["status"] == status {
+            return view;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "tempo esgotado esperando {status}; status {} ({}): {}",
+            view["status"],
+            view["planNote"],
+            view["mergeNote"]
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn split_plans_parts_runs_them_and_verifies_the_merged_sha() {
+    let (_dir, repo, orch) = fixture();
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Dividir", "repoPath": repo,
+               "baseRef": "main", "verifyCommand": "test -s value.txt"}),
+    );
+    // One worker is not enough to split.
+    assert!(orch
+        .dispatch(
+            json!({"action": "create_split", "projectId": project["id"], "title": "x",
+            "workers": [SPLIT_WORKER], "parts": [{"title": "só uma"}]})
+        )
+        .is_err());
+    let split = call(
+        &orch,
+        json!({"action": "create_split", "projectId": project["id"], "title": "Dois arquivos",
+               "brief": "crie a.txt e b.txt", "planner": SPLIT_PLANNER,
+               "workers": [SPLIT_WORKER, SPLIT_WORKER]}),
+    );
+    let id = split["id"].as_str().unwrap().to_string();
+    let view = wait_split(&orch, &id, "in_review");
+    assert_eq!(view["parts"].as_array().unwrap().len(), 2);
+    assert_eq!(view["parts"][0]["title"], "Arquivo A");
+    let int_task = view["integration"]["taskId"].as_str().unwrap().to_string();
+    let task = wait_stage(&orch, &int_task, "in_review");
+    let sha = task["currentDelivery"]["headSha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(task["currentDelivery"]["check"]["status"], "passed");
+    // The verified SHA has both parts.
+    let files = git::git(&repo, &["ls-tree", "--name-only", &sha]).unwrap();
+    assert!(
+        files.contains("a.txt") && files.contains("b.txt"),
+        "{files}"
+    );
+    // Asking again with the same part SHAs does not merge twice.
+    let again = call(&orch, json!({"action": "integrate_split", "splitId": id}));
+    assert_eq!(again["duplicate"], true);
+    // The user's approval is bound to the merged, tested SHA.
+    call(
+        &orch,
+        json!({"action": "decide", "taskId": int_task, "choice": "approve", "sha": sha, "actor": "theo", "idempotencyKey": "k-split"}),
+    );
+    wait_split(&orch, &id, "approved");
+    let listed = call(&orch, json!({"action": "list"}));
+    assert_eq!(listed["splits"][0]["id"], id.as_str());
+}
+
+#[test]
+fn split_stops_on_conflict_and_names_the_part_and_file() {
+    let (_dir, repo, orch) = fixture();
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Conflito", "repoPath": repo,
+               "baseRef": "main", "verifyCommand": "test -s value.txt"}),
+    );
+    let split = call(
+        &orch,
+        json!({"action": "create_split", "projectId": project["id"], "title": "Choque",
+               "workers": [SPLIT_CLASH],
+               "parts": [{"title": "Um", "brief": "1"}, {"title": "Dois", "brief": "2"}]}),
+    );
+    let id = split["id"].as_str().unwrap().to_string();
+    assert_eq!(split["planner"], "manual");
+    let view = wait_split(&orch, &id, "conflict");
+    let note = view["mergeNote"].as_str().unwrap();
+    assert!(
+        note.contains("Parte 2") && note.contains("value.txt"),
+        "{note}"
+    );
+    assert_eq!(view["integration"]["stage"], "blocked");
+}

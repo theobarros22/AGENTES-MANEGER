@@ -11,7 +11,7 @@ marca, textos ou visual.
 | 1 | Tela inicial com pedido livre, projetos de código (pasta local, busca de repositórios, clonar do GitHub), conversas com os modelos do gateway (contexto do projeto, tokens e tempo por resposta), login no GitHub (device flow, gh CLI ou token) com token cifrado, atalhos para as outras ferramentas | feita (PR #14) |
 | 2 | "Pedir ao agente" de verdade: a conversa vira tarefa do piloto de orquestração (PR #10) e roda no executor nativo (PR #5) numa worktree do projeto; resposta com diff e revisão presa ao SHA | **feita** (ver "Pedir ao agente") |
 | 3 | Central como tela inicial; **Todos os projetos** (encontrar no computador, navegar por qualquer unidade, status de cada projeto); página do projeto com **Um agente / Comparar / Equipe**; cartões de pergunta; busca rápida **Ctrl+K** | **feita** (ver "Fase 3") |
-| 3b | Modo **Dividir**: um planejador quebra a tarefa, cada agente faz uma parte na sua worktree, as partes são integradas num branch e testadas juntas | próxima PR |
+| 3b | Modo **Dividir**: um planejador quebra a tarefa, cada agente faz uma parte na sua worktree, as partes são integradas num branch e testadas juntas | **feita** (ver "Dividir") |
 | 4 | Respostas em streaming, markdown e blocos de código com copiar; anexar arquivos do projeto à conversa; agentes programados (horário, webhook) | depois |
 | 5 | Outras conexões com login próprio (GitLab, Linear, Slack…) no mesmo cofre cifrado | quando houver uso |
 
@@ -72,6 +72,19 @@ Uma tarefa nativa por vez (regra do supervisor da #5). Por tarefa, o executor s�
 - **Ctrl+K** (ou Cmd+K) abre a busca rápida em qualquer tela: páginas, projetos, conversas e tarefas. Filtros: `@` projetos, `#` tarefas, `>` conversas, `/` páginas.
 
 Verificação: `cargo test --lib central` (6) e `modules::orchestration` com `--test-threads=1` (16, 6 rodadas seguidas sem falha), `npm test` (22 arquivos), `check:i18n`, `tsc`. Ponta a ponta com servidor headless, `vite` e CLI `claude` simulado: encontrar 4 repositórios numa pasta de usuário de teste, adicionar todos, comparar 3 agentes (os três esperaram a vez e chegaram a "Em revisão" com teste passando), equipe Dev + QA + Revisor com pergunta do QA respondida na página do projeto. Capturas em `/mnt/project-files/central/fase3/`. Falta testar no Windows com unidades reais e os CLIs de verdade.
+
+## Dividir
+
+Na página do projeto, o modo **Dividir** recebe 1 a 4 agentes e o número máximo de partes (2 a 6).
+
+1. O primeiro agente planeja: lê um checkout limpo do SHA base (sem editar; se editar, o plano é recusado) e responde com blocos `PARTE: título` + descrição. Também dá para mandar as partes prontas (`parts`) pela ação `create_split`.
+2. Cada parte vira uma tarefa normal (`Parte N`, worktree `orq/<tarefa>`, entrega, teste no checkout limpo do SHA). As partes vão para os agentes em rodízio. Os agentes nativos continuam rodando um por vez.
+3. Quando todas as partes passam no teste, o app cria a tarefa **Integração**: uma worktree nova a partir da mesma base, `git merge --no-ff` dos SHAs entregues na ordem das partes, entrega e teste do projeto no resultado junto. Você aprova esse SHA como qualquer outra tarefa.
+4. Se duas partes mexerem no mesmo trecho, a integração para em "Bloqueada" dizendo a parte e os arquivos em conflito. Corrija a parte (nova tentativa) e use **Juntar as partes** de novo. Juntar de novo os mesmos SHAs não cria outra integração.
+
+Ações: `create_split`, `get_split`, `plan_split` (planejar de novo depois de um erro), `integrate_split`. `list` devolve `splits`.
+
+Verificação: testes `split_plans_parts_runs_them_and_verifies_the_merged_sha`, `split_stops_on_conflict_and_names_the_part_and_file` e `parses_planner_parts`; ponta a ponta com CLI simulado (3 partes, 2 agentes, integração testada e aguardando revisão). Capturas `11` a `14` em `/mnt/project-files/central/fase3/`.
 
 ## Verificação feita
 

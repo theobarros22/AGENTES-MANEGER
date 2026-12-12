@@ -178,6 +178,9 @@ pub struct Task {
     /// ask_user cards raised by the agents of this task, answered or not.
     #[serde(default)]
     pub questions: Vec<Question>,
+    /// Set when the task is one part (or the integration) of a split ("Dividir").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_id: Option<String>,
 }
 
 impl Task {
@@ -301,6 +304,46 @@ pub struct Team {
     pub created_at: i64,
 }
 
+/// One part of a split, planned by the planner agent (or given by the user).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitPart {
+    pub title: String,
+    pub brief: String,
+    /// Normalized executor of the agent that does this part.
+    pub executor: String,
+    pub task_id: Option<String>,
+}
+
+/// "Dividir": a planner splits one request into parts; each part is an ordinary task (own
+/// worktree, delivery and clean-checkout verification). When every part is verified, the
+/// delivered SHAs are merged in order into an integration task, which is verified again and
+/// approved by the user like any other task (decision bound to the tested SHA).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Split {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub brief: String,
+    /// `native:<service>:<model>`, `test:<command>` or `manual` (parts given by the user).
+    pub planner: String,
+    pub workers: Vec<String>,
+    pub max_parts: usize,
+    /// `planning`, `planned` or `error`.
+    pub plan_status: String,
+    pub plan_note: String,
+    pub parts: Vec<SplitPart>,
+    /// Every integration attempt, newest last.
+    pub integration_task_ids: Vec<String>,
+    /// Part SHAs used by the latest integration attempt (avoids merging the same set twice).
+    pub merged_shas: Vec<String>,
+    pub merge_note: String,
+    pub auto_integrate: bool,
+    pub created_by: String,
+    pub created_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
@@ -324,6 +367,8 @@ pub struct State {
     pub comparisons: Vec<Comparison>,
     #[serde(default)]
     pub teams: Vec<Team>,
+    #[serde(default)]
+    pub splits: Vec<Split>,
     pub events: Vec<Event>,
     pub next_seq: u64,
     /// Idempotency key -> recorded response of the first call.

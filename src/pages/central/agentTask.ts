@@ -15,7 +15,7 @@ export function titleFrom(text: string): string {
 }
 
 export type Provider = 'claude' | 'codex';
-export type Mode = 'single' | 'compare' | 'team';
+export type Mode = 'single' | 'compare' | 'team' | 'split';
 
 export interface AgentSlot {
     provider: Provider;
@@ -29,7 +29,7 @@ export const LETTERS = ['A', 'B', 'C', 'D'];
 export const nativeCommand = (s: AgentSlot) => `native:${s.provider}:${s.model.trim()}`;
 
 /** Monta o pedido para a orquestração conforme o modo (testado em __tests__/agentTask.test.ts). */
-export function buildRequest(mode: Mode, projectId: string, brief: string, slots: AgentSlot[]): Record<string, unknown> {
+export function buildRequest(mode: Mode, projectId: string, brief: string, slots: AgentSlot[], parts?: number): Record<string, unknown> {
     const base = { projectId, title: titleFrom(brief), brief: brief.trim(), actor: 'central' };
     if (mode === 'compare') {
         return {
@@ -50,6 +50,18 @@ export function buildRequest(mode: Mode, projectId: string, brief: string, slots
                 label: i === 0 ? `Dev · ${s.provider}` : `${s.role === 'qa' ? 'QA' : 'Revisor'} · ${s.provider}`,
                 executorCommand: nativeCommand(s),
             })),
+        };
+    }
+    if (mode === 'split') {
+        // O primeiro agente também planeja; as partes vão para os agentes em rodízio.
+        return {
+            ...base,
+            action: 'create_split',
+            planner: nativeCommand(slots[0]),
+            workers: slots.map(nativeCommand),
+            maxParts: Math.min(6, Math.max(2, parts ?? slots.length)),
+            autoIntegrate: true,
+            start: true,
         };
     }
     return { ...base, action: 'create_task', executorCommand: nativeCommand(slots[0]) };

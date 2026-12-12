@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ACTIVE, call, Project as OrqProject, Question, TaskView } from '../orchestration/shared';
+import { ACTIVE, call, Project as OrqProject, Question, SplitView, TaskView } from '../orchestration/shared';
 import { samePath } from './agentTask';
 import type { ProjectView } from './api';
 
@@ -7,9 +7,10 @@ export interface OrqData {
     projects: OrqProject[];
     tasks: TaskView[];
     questions: Question[];
+    splits: SplitView[];
 }
 
-const EMPTY: OrqData = { projects: [], tasks: [], questions: [] };
+const EMPTY: OrqData = { projects: [], tasks: [], questions: [], splits: [] };
 
 /** Lista da orquestração, atualizada sozinha enquanto há tarefa rodando ou pergunta aberta. */
 export function useOrchestration() {
@@ -18,14 +19,14 @@ export function useOrchestration() {
     const refresh = useCallback(async () => {
         try {
             const list = await call<Partial<OrqData>>({ action: 'list' });
-            setData({ projects: list.projects ?? [], tasks: list.tasks ?? [], questions: list.questions ?? [] });
+            setData({ projects: list.projects ?? [], tasks: list.tasks ?? [], questions: list.questions ?? [], splits: list.splits ?? [] });
             setError(null);
         } catch (e) {
             setError(String(e));
         }
     }, []);
     useEffect(() => { void refresh(); }, [refresh]);
-    const busy = data.tasks.some(t => ACTIVE.includes(t.stage));
+    const busy = data.tasks.some(t => ACTIVE.includes(t.stage)) || data.splits.some(s => s.status === 'planning' || s.status === 'merging');
     useEffect(() => {
         const timer = setInterval(refresh, busy ? 2000 : 15000);
         return () => clearInterval(timer);
@@ -59,4 +60,10 @@ export function projectStats(project: ProjectView, data: OrqData) {
         questions: questionsFor(project, data).length,
         lastTaskAt: tasks.reduce((m, t) => Math.max(m, t.updatedAt ?? 0), 0),
     };
+}
+
+/** Divisões de um projeto, mais recentes primeiro. */
+export function splitsFor(project: ProjectView, data: OrqData): SplitView[] {
+    const ids = data.projects.filter(o => samePath(o.repoRoot, project.path)).map(o => o.id);
+    return data.splits.filter(s => ids.includes(s.projectId)).slice().sort((a, b) => b.createdAt - a.createdAt);
 }

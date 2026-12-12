@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bot, Loader2, Play, Plus, Trash2, Users, GitCompare } from 'lucide-react';
+import { Bot, Loader2, Play, Plus, Split, Trash2, Users, GitCompare } from 'lucide-react';
 import { call, Project as OrqProject, TaskView } from '../orchestration/shared';
 import { errorText, ProjectView } from './api';
 import { AgentSlot, buildRequest, LETTERS, Mode, Provider } from './agentTask';
@@ -18,6 +18,7 @@ function slotsFor(m: Mode, prev: AgentSlot[]): AgentSlot[] {
     const provider = (localStorage.getItem('central_agent_provider') as Provider) || 'claude';
     const first = prev[0] ?? { provider, model: savedModel(provider) };
     if (m === 'single') return [{ provider: first.provider, model: first.model }];
+    if (m === 'split') return prev.length >= 1 ? prev.map(({ provider, model }) => ({ provider, model })) : [first];
     if (prev.length >= 2) return prev;
     const other: Provider = first.provider === 'claude' ? 'codex' : 'claude';
     return m === 'compare'
@@ -54,7 +55,8 @@ export default function AgentForm({ project, orqProject, initialText, onCreated 
         setSlots(prev => prev.map((s, j) => (j === i ? { ...s, ...patch, ...(patch.provider ? { model: savedModel(patch.provider) } : {}) } : s)));
 
     const max = mode === 'single' ? 1 : 4;
-    const min = mode === 'single' ? 1 : 2;
+    const min = mode === 'single' || mode === 'split' ? 1 : 2;
+    const [parts, setParts] = useState(3);
     const ready = !!project && !!brief.trim() && slots.every(s => s.model.trim()) && (!!orqProject || !!verify.trim());
 
     const submit = async () => {
@@ -72,7 +74,7 @@ export default function AgentForm({ project, orqProject, initialText, onCreated 
             }
             slots.forEach(s => localStorage.setItem(`central_agent_model_${s.provider}`, s.model.trim()));
             localStorage.setItem('central_agent_provider', slots[0].provider);
-            const result = await call<Record<string, unknown>>(buildRequest(mode, orqId, brief, slots));
+            const result = await call<Record<string, unknown>>(buildRequest(mode, orqId, brief, slots, parts));
             let taskId: string | null = null;
             if (mode === 'single') {
                 taskId = (result as unknown as TaskView).id;
@@ -97,11 +99,12 @@ export default function AgentForm({ project, orqProject, initialText, onCreated 
         { id: 'single', label: t('central.agent.mode_single', 'Um agente'), hint: t('central.agent.mode_single_hint', 'Um agente faz a tarefa'), icon: Bot },
         { id: 'compare', label: t('central.agent.mode_compare', 'Comparar'), hint: t('central.agent.mode_compare_hint', '2 a 4 agentes tentam a mesma tarefa; você escolhe o melhor'), icon: GitCompare },
         { id: 'team', label: t('central.agent.mode_team', 'Equipe'), hint: t('central.agent.mode_team_hint', 'Um agente programa; os outros revisam e testam o mesmo SHA'), icon: Users },
+        { id: 'split', label: t('central.agent.mode_split', 'Dividir'), hint: t('central.agent.mode_split_hint', 'O primeiro agente divide a tarefa; cada parte vai para um agente e o app junta e testa tudo'), icon: Split },
     ];
 
     return (
         <div className="space-y-3">
-            <div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" role="radiogroup">
                 {modes.map(m => (
                     <button
                         key={m.id}
@@ -120,7 +123,7 @@ export default function AgentForm({ project, orqProject, initialText, onCreated 
                 {slots.map((s, i) => (
                     <div key={i} className="flex flex-wrap items-center gap-2">
                         <span className="w-24 text-xs text-gray-500 shrink-0">
-                            {mode === 'compare' ? `${t('central.agent.agent', 'Agente')} ${LETTERS[i]}` : mode === 'team' ? (i === 0 ? 'Dev' : (s.role === 'qa' ? 'QA' : t('central.agent.reviewer', 'Revisor'))) : t('central.agent.agent', 'Agente')}
+                            {mode === 'compare' ? `${t('central.agent.agent', 'Agente')} ${LETTERS[i]}` : mode === 'split' ? (i === 0 ? t('central.agent.planner', 'Planeja e faz') : `${t('central.agent.agent', 'Agente')} ${i + 1}`) : mode === 'team' ? (i === 0 ? 'Dev' : (s.role === 'qa' ? 'QA' : t('central.agent.reviewer', 'Revisor'))) : t('central.agent.agent', 'Agente')}
                         </span>
                         {mode === 'team' && i > 0 && (
                             <select value={s.role ?? 'reviewer'} onChange={e => update(i, { role: e.target.value as 'reviewer' | 'qa' })} className="select select-sm select-bordered w-28">
@@ -156,6 +159,16 @@ export default function AgentForm({ project, orqProject, initialText, onCreated 
                     </button>
                 )}
             </div>
+
+            {mode === 'split' && (
+                <label className="flex items-center gap-2 text-xs text-gray-500">
+                    {t('central.agent.parts', 'Dividir em até')}
+                    <select value={parts} onChange={e => setParts(Number(e.target.value))} className="select select-xs select-bordered w-16">
+                        {[2, 3, 4, 5, 6].map(n => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                    {t('central.agent.parts_suffix', 'partes. No fim, as partes são juntadas num branch e o teste do projeto roda no resultado.')}
+                </label>
+            )}
 
             {project && !orqProject && (
                 <label className="block space-y-1">

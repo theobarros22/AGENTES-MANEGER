@@ -5,7 +5,8 @@ import { call, Question } from '../orchestration/shared';
 import { QuestionCard } from '../orchestration/Questions';
 import { ConversationSummary, errorText, formatTokens, ProjectView, timeAgo } from './api';
 import AgentPanel from './AgentPanel';
-import { OrqData, projectStats, questionsFor } from './orq';
+import { OrqData, projectStats, questionsFor, splitsFor } from './orq';
+import SplitCard from './SplitCard';
 
 interface Props {
     project: ProjectView;
@@ -29,6 +30,8 @@ export default function ProjectPage({ project, projects, conversations, orq, dra
     const questions = questionsFor(project, orq);
     const stats = projectStats(project, orq);
     const chats = conversations.filter(c => c.project_id === project.id);
+    const splits = splitsFor(project, orq);
+    const [focus, setFocus] = useState<{ taskId: string; at: number } | null>(null);
 
     const answer = async (q: Question, text: string) => {
         setBusy(true);
@@ -76,9 +79,20 @@ export default function ProjectPage({ project, projects, conversations, orq, dra
                         </div>
                     </div>
                 )}
+                {splits.length > 0 && (
+                    <div className="space-y-2">
+                        <div className="text-sm font-semibold text-gray-900 dark:text-white">{t('central.split.title', 'Tarefas divididas')}</div>
+                        <div className="grid gap-2 lg:grid-cols-2">
+                            {splits.slice(0, 4).map(s => (
+                                <SplitCard key={s.id} split={s} onChanged={() => void orq.refresh()} onOpenTask={taskId => setFocus({ taskId, at: Date.now() })} />
+                            ))}
+                        </div>
+                    </div>
+                )}
             </header>
 
             <AgentPanel
+                focus={focus}
                 projects={projects}
                 orq={orq}
                 draft={draft}
