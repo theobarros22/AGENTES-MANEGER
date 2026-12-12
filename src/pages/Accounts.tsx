@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import AccountDetailsDialog from "../components/accounts/AccountDetailsDialog";
 import AccountGrid from "../components/accounts/AccountGrid";
 import AccountTable from "../components/accounts/AccountTable";
+import { AccountServiceSwitch, NativeAccountsView, type AccountService } from "../components/accounts/NativeAccountsView";
 import AddAccountDialog from "../components/accounts/AddAccountDialog";
 import RefreshMenuControl from "../components/accounts/RefreshMenuControl";
 import DeviceFingerprintDialog from "../components/accounts/DeviceFingerprintDialog";
@@ -56,7 +57,7 @@ type FilterType = "all" | "pro" | "plus" | "ultra" | "enterprise" | "free" | "ab
 type ViewMode = "list" | "grid";
 
 
-function Accounts() {
+function AntigravityAccounts({ serviceSwitch }: { serviceSwitch: React.ReactNode }) {
   const { t } = useTranslation();
   const {
     accounts,
@@ -922,6 +923,7 @@ function Accounts() {
 
       {/* 顶部工具栏:搜索、过滤和操作按钮 */}
       <div className="flex-none flex flex-wrap items-center gap-2">
+        {serviceSwitch}
         {/* 搜索框 - 响应式:大屏显示输入框,小屏显示图标 */}
         <div className="hidden lg:block flex-none w-36 xl:w-44 relative transition-all focus-within:w-48">
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -1678,6 +1680,28 @@ function Accounts() {
       )}
     </motion.div>
   );
+}
+
+const SERVICE_KEY = 'accounts_service';
+
+function Accounts() {
+  const location = useLocation();
+  const [service, setService] = useState<AccountService>(() => {
+    const fromPainel = (location.state as { service?: string } | null)?.service;
+    if (fromPainel === 'antigravity' || fromPainel === 'claude' || fromPainel === 'codex') return fromPainel;
+    // Links que pedem um filtro (ex.: contas anormais) são da lista do Antigravity.
+    if ((location.state as { filter?: string } | null)?.filter) return 'antigravity';
+    const saved = localStorage.getItem(SERVICE_KEY);
+    return saved === 'claude' || saved === 'codex' ? saved : 'antigravity';
+  });
+  const choose = (next: AccountService) => {
+    setService(next);
+    localStorage.setItem(SERVICE_KEY, next);
+  };
+  const switcher = <AccountServiceSwitch value={service} onChange={choose} />;
+  return service === 'antigravity'
+    ? <AntigravityAccounts serviceSwitch={switcher} />
+    : <NativeAccountsView provider={service} serviceSwitch={switcher} />;
 }
 
 export default Accounts;
