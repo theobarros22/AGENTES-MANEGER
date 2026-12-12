@@ -21,6 +21,7 @@ pub mod migration;
 pub mod native_agents;
 pub mod oauth;
 pub mod oauth_server;
+pub mod orchestration;
 pub mod probe;
 pub mod process;
 pub mod proxy_db;
