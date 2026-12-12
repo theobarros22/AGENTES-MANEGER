@@ -23,6 +23,7 @@ export interface ProjectView {
     branch?: string | null;
     head?: string | null;
     last_commit?: string | null;
+    last_commit_at?: number | null;
     changed_files?: number | null;
     remote?: string | null;
 }
@@ -117,4 +118,15 @@ export async function openExternal(url: string) {
     } catch {
         window.open(url, '_blank', 'noopener,noreferrer');
     }
+}
+
+export interface Drive {
+    path: string;
+    label: string;
+}
+
+export interface DirEntry {
+    name: string;
+    path: string;
+    is_git: boolean;
 }

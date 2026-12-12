@@ -1,7 +1,7 @@
 /**
  * Asserções das funções puras do painel de agentes da Central (roda com `npx tsx`).
  */
-import { samePath, titleFrom } from '../agentTask';
+import { buildRequest, samePath, titleFrom } from '../agentTask';
 
 let failed = 0;
 const check = (name: string, ok: boolean) => {
@@ -19,5 +19,15 @@ check('Linux diferencia maiúsculas', !samePath('/home/u/App', '/home/u/app'));
 check('caminhos diferentes', !samePath('/a/b', '/a/bc'));
 check('título é a primeira linha não vazia', titleFrom('\n  Corrigir login \nresto') === 'Corrigir login');
 check('título longo é cortado', titleFrom('x'.repeat(100)).length === 80);
+
+const claude = { provider: 'claude' as const, model: 'sonnet' };
+const codex = { provider: 'codex' as const, model: ' gpt-5-codex ' };
+const single = buildRequest('single', 'p1', 'Arrumar login\ndetalhes', [claude]);
+check('um agente cria tarefa nativa', single.action === 'create_task' && single.executorCommand === 'native:claude:sonnet' && single.title === 'Arrumar login');
+const cmp = buildRequest('compare', 'p1', 'x', [claude, codex]) as { action: string; start: boolean; candidates: { label: string; executorCommand: string }[] };
+check('comparar cria um candidato por agente', cmp.action === 'create_comparison' && cmp.start && cmp.candidates.length === 2);
+check('candidatos têm letra e modelo sem espaços', cmp.candidates[1].label === 'B · codex/gpt-5-codex' && cmp.candidates[1].executorCommand === 'native:codex:gpt-5-codex');
+const team = buildRequest('team', 'p1', 'x', [claude, { ...codex, role: 'qa' }, { ...claude }]) as { action: string; autoHandoff: boolean; roles: { role: string }[] };
+check('equipe: primeiro programa, depois QA e revisor', team.action === 'create_team' && team.autoHandoff && team.roles.map(r => r.role).join(',') === 'dev,qa,reviewer');
 
 if (failed > 0) throw new Error(`${failed} teste(s) falharam`);
