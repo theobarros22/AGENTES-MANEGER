@@ -15,4 +15,5 @@ This folder contains developer-focused documentation (architecture, implementati
 
 ## Agent Integrations
 - [AgentsRoom research and AGENTES-MANEGER orchestration plan (pt-BR)](AGENTSROOM_ORCHESTRATION_PLAN.md) — implementation reference for project queues, worktrees, verified handoffs, and review.
+- [REA nos agentes do projeto (pt-BR)](REA.md) — servidor MCP de engenharia reversa registrado em `.mcp.json`, requisitos e uso responsável.
 - [`docs/jeikcode_integration.md`](jeikcode_integration.md) — JeikCode integration guide, one-click synchronization, configuration options, and KV-cache optimization.
