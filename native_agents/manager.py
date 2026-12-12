@@ -71,6 +71,10 @@ class Store:
                     job_id TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL,
                     created REAL NOT NULL);
             ''')
+            columns = {row[1] for row in db.execute('PRAGMA table_info(jobs)')}
+            if 'edits' not in columns:
+                # Tasks from the orchestration may let Claude Code edit files in their own worktree.
+                db.execute('ALTER TABLE jobs ADD COLUMN edits INTEGER NOT NULL DEFAULT 0')
             # One active account per service: deactivate extra profiles left by older versions.
             db.execute('''UPDATE profiles SET enabled=0 WHERE enabled=1 AND rowid NOT IN (
                 SELECT MIN(rowid) FROM profiles WHERE enabled=1 GROUP BY provider)''')
@@ -132,7 +136,7 @@ class Store:
         active = [p for p in self.profiles(provider) if p['enabled']]
         return active[0] if active else None
 
-    def create_job(self, provider, model, cwd, prompt):
+    def create_job(self, provider, model, cwd, prompt, edits=False):
         if not isinstance(cwd, str) or not cwd.strip() or not Path(cwd).is_absolute():
             raise ValueError('Selecione uma pasta de trabalho existente pelo caminho absoluto')
         path = Path(cwd).resolve()
@@ -144,8 +148,9 @@ class Store:
             raise ValueError('Informe uma tarefa de até 100.000 caracteres')
         jid = uuid.uuid4().hex
         with self.db() as db:
-            db.execute('INSERT INTO jobs(id,provider,model,cwd,prompt,status,created) '
-                'VALUES(?,?,?,?,?,?,?)', (jid, provider, model, str(path), prompt, 'queued', time.time()))
+            db.execute('INSERT INTO jobs(id,provider,model,cwd,prompt,status,created,edits) '
+                'VALUES(?,?,?,?,?,?,?,?)', (jid, provider, model, str(path), prompt, 'queued', time.time(),
+                1 if edits is True else 0))
         return self.job(jid)
 
     def job(self, jid):
@@ -225,7 +230,7 @@ def find_cli(provider):
     raise FileNotFoundError(f'CLI oficial {provider} não encontrado. Instale-o antes de continuar.')
 
 
-def run_args(provider, model, prompt, session_id):
+def run_args(provider, model, prompt, session_id, edits=False):
     if provider == 'codex':
         # Defaults stay sandboxed. An unavailable approval fails instead of bypassing it.
         args = ['--no-daemon', '-a', 'never', '-s', 'workspace-write',
@@ -236,6 +241,10 @@ def run_args(provider, model, prompt, session_id):
             args += ['--json', '--model', model, '--skip-git-repo-check', '-']
         return args
     args = ['--print', '--verbose', '--output-format', 'stream-json', '--model', model]
+    if edits:
+        # Only file edits inside the working directory are pre-approved; shell commands still
+        # follow the normal permission rules (no bypass).
+        args += ['--permission-mode', 'acceptEdits']
     if session_id:
         args += ['--resume', session_id]
     return args
@@ -422,7 +431,7 @@ def run_attempt(store, job, profile, command, sid, timeout):
     provider = job['provider']
     text = CONTINUE if sid else job['prompt']
     opts = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session': True}
-    child = subprocess.Popen(command + run_args(provider, job['model'], text, sid),
+    child = subprocess.Popen(command + run_args(provider, job['model'], text, sid, bool(job.get('edits'))),
         cwd=job['cwd'], env=native_env(profile), stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         encoding='utf-8', errors='replace', **opts)
@@ -633,7 +642,7 @@ def bridge(store, request):
         return {'saved': True}
     if action == 'run':
         job = store.create_job(request.get('provider'), request.get('model'),
-            request.get('cwd'), request.get('prompt'))
+            request.get('cwd'), request.get('prompt'), edits=request.get('edits') is True)
         try:
             start_worker(store, job['id'])
         except Exception:

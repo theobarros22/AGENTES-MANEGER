@@ -8,8 +8,8 @@ marca, textos ou visual.
 
 | Fase | O que entra | Estado |
 |------|-------------|--------|
-| 1 | Tela inicial com pedido livre, projetos de código (pasta local, busca de repositórios, clonar do GitHub), conversas com os modelos do gateway (contexto do projeto, tokens e tempo por resposta), login no GitHub (device flow, gh CLI ou token) com token cifrado, atalhos para as outras ferramentas | **esta PR** |
-| 2 | "Pedir ao agente" de verdade: a conversa vira tarefa do piloto de orquestração (PR #10) e roda no executor nativo (PR #5) numa worktree do projeto; resposta com diff e revisão presa ao SHA | depois de #5 e #10 |
+| 1 | Tela inicial com pedido livre, projetos de código (pasta local, busca de repositórios, clonar do GitHub), conversas com os modelos do gateway (contexto do projeto, tokens e tempo por resposta), login no GitHub (device flow, gh CLI ou token) com token cifrado, atalhos para as outras ferramentas | feita (PR #14) |
+| 2 | "Pedir ao agente" de verdade: a conversa vira tarefa do piloto de orquestração (PR #10) e roda no executor nativo (PR #5) numa worktree do projeto; resposta com diff e revisão presa ao SHA | **feita** (ver "Pedir ao agente") |
 | 3 | Respostas em streaming, markdown e blocos de código com copiar; anexar arquivos do projeto à conversa | depois |
 | 4 | Agentes programados e acionados (horário, webhook), paleta Ctrl+K (`@` agentes, `#` tarefas, `/` arquivos), perguntas estruturadas do agente como cartões | depois |
 | 5 | Outras conexões com login próprio (GitLab, Linear, Slack…) no mesmo cofre cifrado | quando houver uso |
@@ -49,19 +49,23 @@ marca, textos ou visual.
 Ao clonar, o token vai por `GIT_CONFIG_*` no ambiente do `git clone` e não fica gravado no
 `.git/config` do repositório.
 
-## Ordem de mesclagem sugerida
+## Pedir ao agente (fase 2)
 
-Esta PR parte da `main` e não depende das outras. Conflitos esperados são só de linhas vizinhas
-em `App.tsx`, `Navbar.tsx`, `request.ts`, `proxy/server.rs`, `lib.rs`, `modules/mod.rs` e nos
-locales (`nav.*`), resolvidos mantendo os dois lados.
+Na tela inicial, o seletor **Pedir ao agente** (ou o item **Agentes trabalhando** no menu da Central) manda o pedido para o Claude Code ou o Codex da página Agentes:
 
-1. #6 → #7 (correções e i18n/menu; #7 troca imports por `lazy()`, então a rota da Central vira `lazy()` também)
-2. #11 (tema escuro: as cores daqui são cinza/azul, que o #11 remapeia)
-3. **esta PR**
-4. #5, #10, #12 em qualquer ordem: os atalhos acendem sozinhos
-5. Fase 2 da Central sobre #5 + #10
+1. Na primeira vez em cada repositório, a Central cria o projeto da orquestração e pede o **comando de teste** (roda no checkout limpo de cada entrega).
+2. Cria a tarefa com `executorCommand: "native:<claude|codex>:<modelo>"` e a inicia. O supervisor cria a worktree `orq/<tarefa>` a partir do SHA base.
+3. O executor nativo (`orchestration/native.rs`) chama `native_agents` (`action: run`, `cwd` = worktree, `edits: true`) e acompanha a execução. Com `edits`, o Claude Code roda com `--permission-mode acceptEdits` (só edições de arquivo ficam pré-aprovadas; comandos seguem as regras normais, sem bypass). O Codex já roda com `workspace-write`.
+4. Quando o agente termina, o executor faz o commit das alterações (autor `Agente <serviço>`) e registra a entrega. O teste roda no checkout limpo do SHA; o painel mostra diff, resultado medido, resumo do agente e os botões **Aprovar SHA**, **Pedir ajustes**, **Nova tentativa** e **Confirmar integração**.
+5. Se a assinatura chegar ao limite, a tentativa vai para "Em correção" com esse motivo. Nada é passado para outra conta.
+
+Uma tarefa nativa por vez (regra do supervisor da #5). Por tarefa, o executor só pode ser `native:...` ou `external`; comandos de shell continuam sendo configuração do projeto.
 
 ## Verificação feita
+
+Fase 2: 12 testes Rust (`orchestration`, `native_agents`, `central`), 26 testes Python do supervisor, `npm test` (21 arquivos) e `check:i18n`. Ponta a ponta com servidor headless, Central no navegador e um CLI `claude` simulado: pedido → worktree → edição → commit → teste no checkout limpo → aprovação → pronto para integrar. Falta rodar com o Claude Code/Codex reais no Windows.
+
+Fase 1:
 
 - `cargo test --lib central` (4 testes: remotos git, validação de entrada, montagem das mensagens, armazenamento e bloqueio de caminho).
 - `tsc --noEmit` sem erros.

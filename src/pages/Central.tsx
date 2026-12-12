@@ -6,10 +6,11 @@ import { useProxyModels } from '../hooks/useProxyModels';
 import ChatPanel from './central/ChatPanel';
 import ProjectsPanel from './central/ProjectsPanel';
 import ConnectionsPanel from './central/ConnectionsPanel';
+import AgentPanel from './central/AgentPanel';
 import { central, Conversation, errorText, formatTokens, Overview, timeAgo } from './central/api';
 import { CENTRAL_TOOLS, CentralTool, isToolAvailable } from './central/modules';
 
-type View = 'home' | 'chat' | 'projects' | 'connections';
+type View = 'home' | 'chat' | 'agent' | 'projects' | 'connections';
 
 const TOOL_ICONS: Record<CentralTool['icon'], typeof Bot> = {
     bot: Bot, workflow: Workflow, wand: Wand2, users: Users, network: Network, activity: Activity,
@@ -45,6 +46,8 @@ export default function Central() {
     const [draft, setDraft] = useState<{ text: string; projectId: string | null; model: string } | null>(null);
     const [homeText, setHomeText] = useState('');
     const [homeProject, setHomeProject] = useState<string>('');
+    const [homeMode, setHomeMode] = useState<'chat' | 'agent'>(() => (localStorage.getItem('central_home_mode') === 'agent' ? 'agent' : 'chat'));
+    const [agentDraft, setAgentDraft] = useState<{ text: string; projectId: string | null } | null>(null);
 
     const view = (params.get('v') as View) || 'home';
     const conversationId = params.get('c');
@@ -70,6 +73,12 @@ export default function Central() {
 
     const startFromHome = (text: string, projectId: string | null) => {
         if (!text.trim()) return;
+        if (homeMode === 'agent') {
+            setAgentDraft({ text: text.trim(), projectId });
+            setHomeText('');
+            setView('agent');
+            return;
+        }
         setDraft({ text: text.trim(), projectId, model: defaultModel });
         setHomeText('');
         setView('chat');
@@ -84,6 +93,7 @@ export default function Central() {
     const nav = [
         { id: 'home' as View, label: t('central.nav.home', 'Início'), icon: Home },
         { id: 'projects' as View, label: t('central.nav.projects', 'Projetos de código'), hint: t('central.nav.projects_hint', 'Pastas e repositórios'), icon: FolderGit2 },
+        { id: 'agent' as View, label: t('central.nav.agent', 'Agentes trabalhando'), hint: t('central.nav.agent_hint', 'Pedidos que mudam o código'), icon: Bot },
         { id: 'chat' as View, label: t('central.nav.chat', 'Conversas'), hint: t('central.nav.chat_hint', 'Pedidos aos modelos'), icon: MessageSquare },
         { id: 'connections' as View, label: t('central.nav.connections', 'Conexões'), hint: t('central.nav.connections_hint', 'GitHub e serviços'), icon: Link2 },
     ];
@@ -168,11 +178,28 @@ export default function Central() {
                                 className="w-full resize-none bg-transparent px-4 pt-4 text-sm outline-none text-gray-900 dark:text-gray-100"
                             />
                             <div className="flex items-center gap-2 px-3 pb-3">
+                                <div className="inline-flex p-0.5 rounded-full bg-gray-100 dark:bg-base-200 text-xs" role="tablist">
+                                    {(['chat', 'agent'] as const).map(m => (
+                                        <button
+                                            key={m}
+                                            role="tab"
+                                            aria-selected={homeMode === m}
+                                            onClick={() => { setHomeMode(m); localStorage.setItem('central_home_mode', m); }}
+                                            className={`px-3 py-1 rounded-full whitespace-nowrap ${homeMode === m ? 'bg-white dark:bg-base-100 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500'}`}
+                                        >
+                                            {m === 'chat' ? t('central.home.mode_chat', 'Conversar') : t('central.home.mode_agent', 'Pedir ao agente')}
+                                        </button>
+                                    ))}
+                                </div>
                                 <select value={homeProject} onChange={e => setHomeProject(e.target.value)} className="select select-sm select-bordered max-w-[260px]">
                                     <option value="">{t('central.chat.no_project', 'Sem projeto')}</option>
                                     {overview.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                                 </select>
-                                <span className="text-xs text-gray-500 font-mono truncate">{defaultModel || t('central.home.no_model', 'nenhum modelo disponível')}</span>
+                                {homeMode === 'chat' ? (
+                                    <span className="text-xs text-gray-500 font-mono truncate">{defaultModel || t('central.home.no_model', 'nenhum modelo disponível')}</span>
+                                ) : (
+                                    <span className="text-xs text-gray-500 truncate">{t('central.home.agent_hint', 'Claude Code ou Codex, numa worktree')}</span>
+                                )}
                                 <div className="flex-1" />
                                 <button
                                     onClick={() => startFromHome(homeText, homeProject || null)}
@@ -184,7 +211,7 @@ export default function Central() {
                                 </button>
                             </div>
                         </div>
-                        {!overview.gateway_running && (
+                        {homeMode === 'chat' && !overview.gateway_running && (
                             <div className="text-xs text-amber-600 dark:text-amber-400 text-center">
                                 {t('central.home.gateway_off', 'O proxy está parado: as conversas só funcionam com ele em execução.')}{' '}
                                 <button className="link" onClick={() => navigate('/api-proxy')}>{t('central.home.open_proxy', 'Abrir Proxy da API')}</button>
@@ -252,12 +279,16 @@ export default function Central() {
                     />
                 )}
 
+                {view === 'agent' && (
+                    <AgentPanel projects={overview.projects} draft={agentDraft} onOpenProjects={() => setView('projects')} />
+                )}
+
                 {view === 'projects' && (
                     <ProjectsPanel
                         projects={overview.projects}
                         github={overview.github}
                         onChanged={refresh}
-                        onAsk={projectId => { setHomeProject(projectId); setView('home'); }}
+                        onAsk={projectId => { setAgentDraft({ text: '', projectId }); setView('agent'); }}
                         onConnectGithub={() => setView('connections')}
                     />
                 )}

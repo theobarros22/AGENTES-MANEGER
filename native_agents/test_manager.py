@@ -118,6 +118,16 @@ class NativeAccountsTests(unittest.TestCase):
             self.assertFalse(any('dangerously' in x for x in argv))
             self.assertNotIn('fallback', ' '.join(argv))
 
+    def test_edit_mode_only_preapproves_file_edits(self):
+        argv = m.run_args('claude', 'sonnet', 'hello', None, edits=True)
+        self.assertEqual(argv[argv.index('--permission-mode') + 1], 'acceptEdits')
+        self.assertFalse(any('dangerously' in x or 'bypass' in x.lower() for x in argv))
+        self.assertNotIn('--permission-mode', m.run_args('claude', 'sonnet', 'hello', None))
+        self.assertIn('workspace-write', m.run_args('codex', 'gpt-x', 'hello', None, edits=True))
+        job = self.store.create_job('claude', 'sonnet', str(self.root), 'tarefa', edits=True)
+        self.assertEqual(job['edits'], 1)
+        self.assertEqual(self.store.create_job('claude', 'sonnet', str(self.root), 'x')['edits'], 0)
+
     def fake_client(self, mode):
         script = self.root / f'{mode}.py'
         script.write_text('''import json, os, pathlib, sys, time

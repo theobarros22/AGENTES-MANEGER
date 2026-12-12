@@ -107,7 +107,7 @@ O build precisa de uma pasta `dist/` (rode `npm run build` antes ou crie a pasta
 
 ## Ainda depende de validação ou da PR #5
 
-- **Executor real.** A PR #5 continua aberta. Quando entrar na base, o caminho é registrar um executor de tipo "native" que chame `native_agents::execute` com `cwd` igual à worktree da tarefa e o perfil escolhido, e registre a entrega ao terminar. O contrato de entrega e verificação não muda.
+- **Executor real.** Feito: `executorCommand: "native:<claude|codex>:<modelo>"` (no projeto ou por tarefa) roda o agente pelo supervisor da PR #5 com `cwd` na worktree, faz o commit das edições e registra a entrega (`orchestration/native.rs`, teste `native_executor_commits_agent_edits_and_stops_on_quota`). Falta validar com os CLIs reais no Windows.
 - **Quota e identidade de perfil** (plano §8 e §9 item 6). Ficam para depois da PR #5.
 - **Windows.** A execução usa `cmd /C` e `taskkill`, e caminhos sem o prefixo `\\?\`. Os testes de aceite rodam só em Linux/macOS. Ainda falta rodar a demonstração em Windows real.
 - **Reconciliação** (plano §9 item 5). Hoje marca o vínculo como incerto. Reidentificar a sessão nativa depende do supervisor da PR #5.
@@ -116,7 +116,7 @@ O build precisa de uma pasta `dist/` (rode `npm run build` antes ou crie a pasta
 ## Ponto de retomada
 
 1. Revisar e integrar este piloto. Depois, integrar a PR #5 (ordem sugerida em `docs/PLANO_DE_ACAO.md`).
-2. Acrescentar o executor "native" em `spawn_executor` (`orchestration/mod.rs`), usando o supervisor da PR #5 com `cwd` na worktree.
+2. ~~Acrescentar o executor "native"~~ feito; a Central usa esse executor em "Pedir ao agente" (docs/CENTRAL.md).
 3. Rodar `scripts/orchestration-pilot-demo.sh` em Windows e com um repositório real do usuário, com um comando de verificação de verdade.
 4. Implementar o estado `quota` e as métricas do §9.
 5. Comparar agentes com executores reais: cada agente da comparação recebe um perfil do supervisor nativo (PR #5) em vez de um comando de teste. Sem rotação de assinaturas para contornar limites.

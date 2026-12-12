@@ -147,7 +147,7 @@ export default function ProjectsPanel({ projects, github, onChanged, onAsk, onCo
                                 </div>
                             )}
                             <button onClick={() => onAsk(p.id)} className="btn btn-xs">
-                                <MessageSquarePlus size={12} /> {t('central.projects.ask', 'Pedir algo neste projeto')}
+                                <MessageSquarePlus size={12} /> {t('central.projects.ask', 'Pedir ao agente neste projeto')}
                             </button>
                         </div>
                     ))}

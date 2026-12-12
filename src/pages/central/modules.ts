@@ -14,7 +14,7 @@ export interface CentralTool {
 }
 
 export const CENTRAL_TOOLS: CentralTool[] = [
-    { id: 'agents', route: '/agents', file: '../NativeAgents.tsx', pr: 5, icon: 'bot' },
+    { id: 'agents', route: '/native-agents', file: '../NativeAgents.tsx', pr: 5, icon: 'bot' },
     { id: 'orchestration', route: '/orchestration', file: '../Orchestration.tsx', pr: 10, icon: 'workflow' },
     { id: 'ui_generator', route: '/ui-generator', file: '../UiGenerator.tsx', pr: 12, icon: 'wand' },
     { id: 'accounts', route: '/accounts', file: '../Accounts.tsx', icon: 'users' },

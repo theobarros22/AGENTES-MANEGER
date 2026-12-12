@@ -16,6 +16,7 @@
 mod compare;
 pub mod git;
 pub mod model;
+pub mod native;
 
 use model::*;
 use serde_json::{json, Value};
@@ -362,9 +363,22 @@ impl Orchestrator {
             str_arg(p, "brief").unwrap_or("").to_string(),
             actor,
             None,
+            Self::task_executor_override(p)?,
         )?;
         self.persist(&state)?;
         Ok(task_view(&task))
+    }
+
+    /// A task may pick a native agent (or the external executor) instead of the project's
+    /// executor. Shell commands stay a project-level setting.
+    fn task_executor_override(p: &Value) -> Result<Option<&str>, String> {
+        match str_arg(p, "executorCommand") {
+            None => Ok(None),
+            Some(c) if c == "external" || c.starts_with("native:") => Ok(Some(c)),
+            Some(_) => Err(
+                "Por tarefa, o executor só pode ser native:<serviço>:<modelo> ou external".into(),
+            ),
+        }
     }
 
     /// Creates a queued task. `candidate` = (comparison id, label, executor command override).
@@ -375,6 +389,7 @@ impl Orchestrator {
         brief: String,
         actor: &str,
         candidate: Option<(&str, &str, &str)>,
+        executor_override: Option<&str>,
     ) -> Result<Task, String> {
         let project = state
             .projects
@@ -384,10 +399,14 @@ impl Orchestrator {
         let command = candidate
             .map(|(_, _, cmd)| cmd.trim())
             .filter(|c| !c.is_empty())
+            .or(executor_override.map(str::trim).filter(|c| !c.is_empty()))
             .unwrap_or(project.executor_command.as_str());
         // A candidate may opt out of the project executor with the literal "external".
         let executor = if command.is_empty() || command == "external" {
             "external".to_string()
+        } else if let Some(spec) = command.strip_prefix("native:") {
+            let spec = native::parse(spec)?;
+            format!("native:{}:{}", spec.provider, spec.model)
         } else {
             format!("test:{command}")
         };
@@ -543,9 +562,11 @@ impl Orchestrator {
             let Ok(idx) = Self::task_idx(&state, task_id) else {
                 return;
             };
-            match state.tasks[idx].executor.strip_prefix("test:") {
-                Some(cmd) => cmd.to_string(),
-                None => return,
+            let executor = &state.tasks[idx].executor;
+            if executor.starts_with("test:") || executor.starts_with("native:") {
+                executor.clone()
+            } else {
+                return;
             }
         };
         let this = self.clone();
@@ -558,19 +579,60 @@ impl Orchestrator {
         self: &Arc<Self>,
         task_id: &str,
         attempt: u32,
-        command: &str,
+        executor: &str,
         project: &Project,
     ) {
-        let (worktree, brief, candidate) = {
+        let (worktree, brief, candidate, title, last_reason) = {
             let state = self.lock_state();
             let Ok(idx) = Self::task_idx(&state, task_id) else {
                 return;
             };
             let t = &state.tasks[idx];
             match &t.worktree {
-                Some(w) => (w.clone(), t.brief.clone(), t.candidate_label.clone()),
+                Some(w) => (
+                    w.clone(),
+                    t.brief.clone(),
+                    t.candidate_label.clone(),
+                    t.title.clone(),
+                    t.last_reason.clone(),
+                ),
                 None => return,
             }
+        };
+        if let Some(spec) = executor.strip_prefix("native:") {
+            let evidence = self.evidence_dir(task_id);
+            let _ = std::fs::create_dir_all(&evidence);
+            let log = evidence.join(format!("attempt-{attempt}-executor.log"));
+            let message = format!(
+                "{title}\n\nTarefa {task_id}, tentativa {attempt}, agente {}",
+                spec.replace(':', "/")
+            );
+            let run = native::parse(spec).and_then(|spec| {
+                native::run(
+                    &spec,
+                    Path::new(&worktree.path),
+                    native::prompt(&title, &brief, attempt, &last_reason),
+                    &message,
+                    &log,
+                    Duration::from_secs(project.executor_timeout_secs),
+                )
+            });
+            let (outcome, handoff) = match run {
+                Ok(o) => (Ok(()), o.handoff),
+                Err(e) => (Err(e), Value::Null),
+            };
+            self.finish_executor(
+                task_id,
+                attempt,
+                project,
+                outcome,
+                &handoff,
+                "agente nativo",
+            );
+            return;
+        }
+        let Some(command) = executor.strip_prefix("test:") else {
+            return;
         };
         let evidence = self.evidence_dir(task_id);
         let _ = std::fs::create_dir_all(&evidence);
@@ -592,7 +654,6 @@ impl Orchestrator {
             &log,
             Duration::from_secs(project.executor_timeout_secs),
         );
-        let _ops = self.lock_ops();
         let outcome = match run {
             Ok(r) if r.timed_out => Err(format!(
                 "Executor excedeu {}s na tentativa {attempt}",
@@ -609,6 +670,27 @@ impl Orchestrator {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or(Value::Null);
+        self.finish_executor(
+            task_id,
+            attempt,
+            project,
+            outcome,
+            &handoff,
+            "executor de teste",
+        );
+    }
+
+    /// Common end of an executor run: record the delivery or move the task to fixing/blocked.
+    fn finish_executor(
+        self: &Arc<Self>,
+        task_id: &str,
+        attempt: u32,
+        project: &Project,
+        outcome: Result<(), String>,
+        handoff: &Value,
+        actor: &str,
+    ) {
+        let _ops = self.lock_ops();
         // A candidate discarded (or re-attempted) while its executor ran must not move again.
         {
             let state = self.lock_state();
@@ -619,9 +701,8 @@ impl Orchestrator {
                 return;
             }
         }
-        let result = outcome.and_then(|_| {
-            self.record_delivery_locked(task_id, attempt, &handoff, "executor de teste")
-        });
+        let result =
+            outcome.and_then(|_| self.record_delivery_locked(task_id, attempt, handoff, actor));
         if let Err(reason) = result {
             let mut state = self.lock_state();
             if let Ok(idx) = Self::task_idx(&state, task_id) {
@@ -1175,6 +1256,11 @@ fn waiting_reason(task: &Task) -> String {
         Stage::Running if task.executor == "external" => {
             "Aguardando a entrega do executor externo".into()
         }
+        Stage::Running if task.executor.starts_with("native:") => format!(
+            "Agente {} trabalhando na tentativa {}",
+            task.executor["native:".len()..].replace(':', "/"),
+            task.attempt
+        ),
         Stage::Running => format!("Executor trabalhando na tentativa {}", task.attempt),
         Stage::Verifying => format!("Executando testes do SHA {sha} em checkout limpo"),
         Stage::InReview => format!("Aguardando revisão do SHA {sha}"),
