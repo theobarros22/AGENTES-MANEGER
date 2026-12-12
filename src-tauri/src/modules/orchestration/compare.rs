@@ -169,6 +169,7 @@ impl Orchestrator {
                     brief.clone(),
                     &actor,
                     Some((&id, label, cmd)),
+                    None,
                 )?;
                 task_ids.push(task.id);
             }

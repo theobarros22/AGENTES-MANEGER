@@ -1,0 +1,231 @@
+//! Executor nativo: a tarefa roda no Claude Code ou no Codex pelo supervisor da PR #5
+//! (`native_agents`), com `cwd` na worktree da tarefa e a conta ativa do serviço.
+//! Nunca troca de conta: limite de uso da assinatura encerra a tentativa.
+//!
+//! O agente só edita arquivos. Quem faz o commit da entrega é este executor, depois que o
+//! agente termina; a verificação continua no checkout limpo do SHA entregue.
+
+use super::git;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub const PROVIDERS: [&str; 2] = ["claude", "codex"];
+const POLL: Duration = Duration::from_secs(2);
+const SUMMARY_MAX: usize = 2_000;
+
+pub type Bridge = Arc<dyn Fn(Value) -> Result<Value, String> + Send + Sync>;
+
+#[cfg(test)]
+pub static TEST_BRIDGE: std::sync::Mutex<Option<(Bridge, Duration)>> = std::sync::Mutex::new(None);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spec {
+    pub provider: String,
+    pub model: String,
+}
+
+/// `claude:sonnet` → Spec. Mesmo formato de modelo aceito pelo supervisor nativo.
+pub fn parse(spec: &str) -> Result<Spec, String> {
+    let (provider, model) = spec
+        .split_once(':')
+        .ok_or("Executor nativo deve ser native:<claude|codex>:<modelo>")?;
+    let provider = provider.trim();
+    let model = model.trim();
+    if !PROVIDERS.contains(&provider) {
+        return Err(format!("Serviço nativo desconhecido: {provider}"));
+    }
+    let valid_model = !model.is_empty()
+        && model.len() <= 120
+        && model
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:/-".contains(c));
+    if !valid_model {
+        return Err("Informe o identificador exato do modelo nativo".into());
+    }
+    Ok(Spec {
+        provider: provider.into(),
+        model: model.into(),
+    })
+}
+
+pub fn prompt(title: &str, brief: &str, attempt: u32, last_reason: &str) -> String {
+    let mut out = format!(
+        "Tarefa: {title}\n\n{}\n\n\
+         Regras desta execução:\n\
+         - Trabalhe só nesta pasta (uma worktree git separada para esta tarefa).\n\
+         - Edite os arquivos necessários. NÃO faça commit nem push: o supervisor faz o commit quando você terminar.\n\
+         - Ao final, escreva um resumo curto do que mudou e do que ficou pendente.",
+        if brief.trim().is_empty() { title } else { brief.trim() }
+    );
+    if attempt > 1 && !last_reason.trim().is_empty() {
+        out.push_str(&format!(
+            "\n\nEsta é a tentativa {attempt}. Motivo da anterior não ter sido aceita: {last_reason}"
+        ));
+    }
+    out
+}
+
+fn default_bridge() -> Result<(Bridge, Duration), String> {
+    #[cfg(test)]
+    if let Some(b) = TEST_BRIDGE.lock().unwrap().clone() {
+        return Ok(b);
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let rt = Arc::new(rt);
+    let bridge: Bridge =
+        Arc::new(move |payload| rt.block_on(crate::modules::native_agents::execute(payload)));
+    Ok((bridge, POLL))
+}
+
+pub struct Outcome {
+    pub handoff: Value,
+    pub job_id: String,
+}
+
+/// Roda o agente, espera terminar e faz o commit das alterações na worktree.
+pub fn run(
+    spec: &Spec,
+    worktree: &Path,
+    prompt: String,
+    commit_message: &str,
+    log: &Path,
+    timeout: Duration,
+) -> Result<Outcome, String> {
+    let (bridge, poll) = default_bridge()?;
+    run_with(
+        &bridge,
+        poll,
+        spec,
+        worktree,
+        prompt,
+        commit_message,
+        log,
+        timeout,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_with(
+    bridge: &Bridge,
+    poll: Duration,
+    spec: &Spec,
+    worktree: &Path,
+    prompt: String,
+    commit_message: &str,
+    log: &Path,
+    timeout: Duration,
+) -> Result<Outcome, String> {
+    let started = bridge(json!({
+        "action": "run",
+        "provider": spec.provider,
+        "model": spec.model,
+        "cwd": worktree.to_string_lossy(),
+        "prompt": prompt,
+        "edits": true,
+    }))?;
+    let job_id = started
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("O supervisor nativo não devolveu o id da execução")?
+        .to_string();
+    let deadline = Instant::now() + timeout;
+    let mut output = String::new();
+    let status = loop {
+        std::thread::sleep(poll);
+        let job = bridge(json!({ "action": "job", "id": job_id }))?;
+        output = job
+            .get("output")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let _ = std::fs::write(
+            log,
+            format!(
+                "agente nativo {}/{} · execução {job_id}\n{output}",
+                spec.provider, spec.model
+            ),
+        );
+        let status = job
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if status != "queued" && status != "running" {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = bridge(json!({ "action": "cancel", "id": job_id }));
+            return Err(format!(
+                "Agente nativo excedeu {}s; execução cancelada",
+                timeout.as_secs()
+            ));
+        }
+    };
+    match status.as_str() {
+        "completed" => {}
+        "quota" => {
+            return Err(format!(
+                "Limite de uso da assinatura {} atingido. A tarefa não foi passada para outra conta; aguarde a renovação.",
+                spec.provider
+            ))
+        }
+        "no_accounts" => {
+            return Err(format!(
+                "Nenhuma conta ativa de {} na página Agentes",
+                spec.provider
+            ))
+        }
+        "busy" => return Err("Já existe uma tarefa nativa em execução; tente de novo depois".into()),
+        other => return Err(format!("Agente nativo terminou com estado {other}")),
+    }
+
+    if git::status(worktree, false)?.is_empty() {
+        return Err("O agente terminou sem alterar arquivos".into());
+    }
+    git::git(worktree, &["add", "-A"])?;
+    let name = format!("user.name=Agente {}", spec.provider);
+    git::git(
+        worktree,
+        &[
+            "-c",
+            &name,
+            "-c",
+            "user.email=agente@agentes-maneger.local",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            commit_message,
+        ],
+    )?;
+    Ok(Outcome {
+        handoff: json!({
+            "summary": super::tail(&summary(&output), SUMMARY_MAX),
+            "claimedStatus": "done",
+        }),
+        job_id,
+    })
+}
+
+/// Só o que o agente disse (linhas `[output]` do supervisor), sem status nem diagnóstico.
+pub fn summary(output: &str) -> String {
+    let said: Vec<&str> = output
+        .lines()
+        .filter_map(|l| l.strip_prefix("[output] "))
+        .collect();
+    if said.is_empty() {
+        output.trim().to_string()
+    } else {
+        said.join("\n")
+    }
+}

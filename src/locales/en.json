@@ -3064,7 +3064,10 @@
             "open_proxy": "Open API Proxy",
             "placeholder": "E.g.: review the login flow and tell me what is missing",
             "subtitle": "Write what you need. Pick a project so the model works with its context.",
-            "title": "What's the next request?"
+            "title": "What's the next request?",
+            "agent_hint": "Claude Code or Codex, in a worktree",
+            "mode_agent": "Ask the agent",
+            "mode_chat": "Chat"
         },
         "nav": {
             "chat": "Conversations",
@@ -3073,13 +3076,15 @@
             "connections_hint": "GitHub and services",
             "home": "Home",
             "projects": "Code projects",
-            "projects_hint": "Folders and repositories"
+            "projects_hint": "Folders and repositories",
+            "agent": "Agents at work",
+            "agent_hint": "Requests that change code"
         },
         "no_conversations": "No conversations yet.",
         "projects": {
             "add": "Add",
             "already": "Already added",
-            "ask": "Ask something in this project",
+            "ask": "Ask the agent in this project",
             "browse": "Choose folder",
             "changed": "changed files",
             "clone": "Clone",
@@ -3120,6 +3125,33 @@
             "title": "Tools",
             "ui_generator": "UI Generator",
             "ui_generator_desc": "Pages generated through the gateway"
+        },
+        "agent": {
+            "account_note": "Uses the active account of the service on the Agents page. If the subscription limit runs out, the task stops; it is not moved to another account.",
+            "agent_log": "What the agent is doing",
+            "attempt": "attempt",
+            "check_log": "Test output",
+            "exit": "code",
+            "hint": "The agent works in a separate copy of the project (worktree). When it finishes, the app commits, runs the project test in a clean checkout and shows the diff for you to approve.",
+            "model": "Model from your subscription",
+            "no_projects": "Add a git project first.",
+            "no_tasks": "No tasks yet.",
+            "open_orq": "Open in Orchestration",
+            "pick": "Pick a task to see progress, diff and test result.",
+            "placeholder": "Describe the change. E.g.: add e-mail validation to the sign-up form and a test for it.",
+            "project": "Project",
+            "service": "Agent",
+            "submit": "Send to agent",
+            "tasks": "Tasks",
+            "title": "Ask the agent",
+            "verify": "Project test command (runs in a clean checkout of each delivery)",
+            "verify_existing": "Project test",
+            "verify_required": "Enter the command that tests this project.",
+            "check_passed": "test passed",
+            "check_failed": "test failed",
+            "check_running": "testing…",
+            "check_timeout": "test timed out",
+            "check_error": "test error"
         }
     },
     "orchestration": {

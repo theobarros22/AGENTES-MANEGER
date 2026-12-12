@@ -3070,7 +3070,10 @@
             "open_proxy": "Abrir Proxy da API",
             "placeholder": "Ex.: revise o fluxo de login e diga o que está faltando",
             "subtitle": "Escreva o que precisa. Escolha um projeto para o modelo trabalhar com o contexto dele.",
-            "title": "Qual é o próximo pedido?"
+            "title": "Qual é o próximo pedido?",
+            "agent_hint": "Claude Code ou Codex, numa worktree",
+            "mode_agent": "Pedir ao agente",
+            "mode_chat": "Conversar"
         },
         "nav": {
             "chat": "Conversas",
@@ -3079,13 +3082,15 @@
             "connections_hint": "GitHub e serviços",
             "home": "Início",
             "projects": "Projetos de código",
-            "projects_hint": "Pastas e repositórios"
+            "projects_hint": "Pastas e repositórios",
+            "agent": "Agentes trabalhando",
+            "agent_hint": "Pedidos que mudam o código"
         },
         "no_conversations": "Nenhuma conversa ainda.",
         "projects": {
             "add": "Adicionar",
             "already": "Já adicionado",
-            "ask": "Pedir algo neste projeto",
+            "ask": "Pedir ao agente neste projeto",
             "browse": "Escolher pasta",
             "changed": "arquivos alterados",
             "clone": "Clonar",
@@ -3126,6 +3131,33 @@
             "title": "Ferramentas",
             "ui_generator": "Gerador de UI",
             "ui_generator_desc": "Páginas geradas pelo gateway"
+        },
+        "agent": {
+            "account_note": "Usa a conta ativa do serviço na página Agentes. Se o limite da assinatura acabar, a tarefa para; ela não passa para outra conta.",
+            "agent_log": "O que o agente está fazendo",
+            "attempt": "tentativa",
+            "check_log": "Saída do teste",
+            "exit": "código",
+            "hint": "O agente trabalha numa cópia separada do projeto (worktree). Quando ele termina, o app faz o commit, roda o teste do projeto num checkout limpo e mostra o diff para você aprovar.",
+            "model": "Modelo da sua assinatura",
+            "no_projects": "Adicione um projeto git primeiro.",
+            "no_tasks": "Nenhuma tarefa ainda.",
+            "open_orq": "Abrir na Orquestração",
+            "pick": "Escolha uma tarefa para ver o andamento, o diff e o resultado do teste.",
+            "placeholder": "Descreva a mudança. Ex.: adicione validação de e-mail no formulário de cadastro e um teste para ela.",
+            "project": "Projeto",
+            "service": "Agente",
+            "submit": "Enviar ao agente",
+            "tasks": "Tarefas",
+            "title": "Pedir ao agente",
+            "verify": "Comando de teste do projeto (roda no checkout limpo de cada entrega)",
+            "verify_existing": "Teste do projeto",
+            "verify_required": "Informe o comando que testa este projeto.",
+            "check_passed": "teste passou",
+            "check_failed": "teste falhou",
+            "check_running": "testando…",
+            "check_timeout": "teste excedeu o tempo",
+            "check_error": "erro no teste"
         }
     },
     "orchestration": {

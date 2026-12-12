@@ -588,3 +588,105 @@ fn winner_that_moves_after_choice_needs_a_new_check_and_choice() {
     assert_eq!(view["status"], "winner_chosen");
     assert_eq!(view["winner"]["sha"], third.as_str());
 }
+
+/// Native executor (PR #5 supervisor) with a fake bridge: the quota stop never switches
+/// accounts, and a completed run is committed by the supervisor and verified like any delivery.
+#[test]
+fn native_executor_commits_agent_edits_and_stops_on_quota() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let (_dir, repo, orch) = fixture();
+    let runs = Arc::new(AtomicU32::new(0));
+    let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let (r, s) = (runs.clone(), seen.clone());
+    let bridge: native::Bridge = Arc::new(move |p: Value| {
+        s.lock().unwrap().push(p.clone());
+        match p["action"].as_str().unwrap() {
+            "run" => {
+                let n = r.fetch_add(1, Ordering::SeqCst) + 1;
+                if n == 2 {
+                    let cwd = PathBuf::from(p["cwd"].as_str().unwrap());
+                    std::fs::write(cwd.join("value.txt"), "2\n").unwrap();
+                }
+                Ok(json!({"id": format!("job{n}")}))
+            }
+            "job" => {
+                let quota = p["id"] == "job1";
+                Ok(json!({"status": if quota { "quota" } else { "completed" },
+                          "output": "[status] Conta: X\n[output] valor ajustado para 2\n"}))
+            }
+            other => Ok(json!({"ignored": other})),
+        }
+    });
+    *native::TEST_BRIDGE.lock().unwrap() = Some((bridge, Duration::from_millis(10)));
+
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Nativo", "repoPath": repo, "baseRef": "main",
+               "verifyCommand": VERIFY, "executorCommand": "native:claude:sonnet"}),
+    );
+    let task = call(
+        &orch,
+        json!({"action": "create_task", "projectId": project["id"], "title": "Ajustar valor",
+               "brief": "Troque o valor de value.txt para 2"}),
+    );
+    let id = task["id"].as_str().unwrap().to_string();
+    call(&orch, json!({"action": "start", "taskId": id}));
+
+    let fixing = wait_stage(&orch, &id, "fixing");
+    assert!(fixing["lastReason"]
+        .as_str()
+        .unwrap()
+        .contains("Limite de uso"));
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        1,
+        "quota must not start another run"
+    );
+
+    call(
+        &orch,
+        json!({"action": "retry", "taskId": id, "attempt": 1}),
+    );
+    let review = wait_stage(&orch, &id, "in_review");
+    let d = &review["currentDelivery"];
+    assert_eq!(d["check"]["status"], "passed");
+    assert_eq!(d["claimedStatus"], "done");
+    assert_eq!(d["summary"], "valor ajustado para 2");
+    let wt = PathBuf::from(review["worktree"]["path"].as_str().unwrap());
+    assert_eq!(
+        git::git(&wt, &["log", "-1", "--format=%an"]).unwrap(),
+        "Agente claude"
+    );
+
+    let calls = seen.lock().unwrap().clone();
+    let run = calls.iter().find(|c| c["action"] == "run").unwrap();
+    assert_eq!(run["provider"], "claude");
+    assert_eq!(run["model"], "sonnet");
+    assert_eq!(run["edits"], true);
+    assert!(run["prompt"].as_str().unwrap().contains("NÃO faça commit"));
+    let second = calls
+        .iter()
+        .filter(|c| c["action"] == "run")
+        .nth(1)
+        .unwrap();
+    assert!(second["prompt"].as_str().unwrap().contains("tentativa 2"));
+    *native::TEST_BRIDGE.lock().unwrap() = None;
+}
+
+#[test]
+fn native_executor_spec_is_validated() {
+    assert!(native::parse("claude:sonnet").is_ok());
+    assert!(native::parse("codex:gpt-5.1-codex").is_ok());
+    assert!(native::parse("gemini:x").is_err());
+    assert!(native::parse("claude:").is_err());
+    assert!(native::parse("claude:-rf").is_err());
+    let (_dir, repo, orch) = fixture();
+    let p = call(
+        &orch,
+        json!({"action": "create_project", "name": "N", "repoPath": repo, "verifyCommand": "true",
+               "executorCommand": "native:foo:bar"}),
+    );
+    assert!(orch
+        .dispatch(json!({"action": "create_task", "projectId": p["id"], "title": "t"}))
+        .is_err());
+}
