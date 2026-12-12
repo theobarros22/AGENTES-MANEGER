@@ -3,6 +3,7 @@ pub mod account_service;
 pub mod auto_refresh;
 pub mod auto_switch;
 pub mod cache;
+pub mod central;
 pub mod cli_handler;
 pub mod cloudflared;
 pub mod config;

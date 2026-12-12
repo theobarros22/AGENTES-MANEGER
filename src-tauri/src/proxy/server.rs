@@ -970,6 +970,7 @@ impl AxumServer {
             .route("/system/open-folder", post(admin_open_folder))
             .route("/proxy/stats", get(admin_get_proxy_stats))
             .route("/proxy/test-model", post(admin_test_model))
+            .route("/central", post(admin_central))
             .route("/logs", get(admin_get_proxy_logs_filtered))
             .route("/logs/count", get(admin_get_proxy_logs_count_filtered))
             .route("/logs/disk-size", get(admin_get_proxy_db_disk_size))
@@ -7434,4 +7435,20 @@ mod stats_query_deserialization_tests {
             (Some("daily".to_string()), Some(1_700_000_300))
         );
     }
+}
+
+/// Central (projetos, conversas, conexões): mesmo contrato do comando Tauri `central_command`.
+async fn admin_central(
+    State(state): State<AppState>,
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorResponse>)> {
+    let api_key = state.security.read().await.api_key.clone();
+    let gateway = crate::modules::central::Gateway {
+        port: Some(state.port),
+        api_key,
+    };
+    crate::modules::central::execute(payload, gateway)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error })))
 }

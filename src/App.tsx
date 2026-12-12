@@ -8,6 +8,7 @@ import ApiProxy from './pages/ApiProxy';
 import Monitor from './pages/Monitor';
 import TokenStats from './pages/TokenStats';
 import Security from './pages/Security';
+import Central from './pages/Central';
 import ThemeManager from './components/common/ThemeManager';
 import ZoomManager from './components/common/ZoomManager';
 import UserToken from './pages/UserToken';
@@ -49,6 +50,10 @@ const router = createBrowserRouter([
       {
         path: 'index.html',
         element: <Navigate to="/" replace />,
+      },
+      {
+        path: 'central',
+        element: <Central />,
       },
       {
         path: 'accounts',

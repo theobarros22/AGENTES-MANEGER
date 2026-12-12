@@ -57,6 +57,9 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'set_proxy_capture_health_logs': { url: '/api/proxy/monitor/health-logs/toggle', method: 'POST' },
   'test_model_connectivity': { url: '/api/proxy/test-model', method: 'POST' },
 
+  // Central (projetos, conversas, conexões)
+  'central_command': { url: '/api/central', method: 'POST' },
+
   // Logs & Monitoring
   'get_proxy_logs_filtered': { url: '/api/logs', method: 'GET' },
   'get_proxy_logs_paginated': { url: '/api/logs', method: 'GET' },
