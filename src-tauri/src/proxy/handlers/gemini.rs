@@ -13,8 +13,8 @@ use tracing::{debug, error, info, warn};
 use crate::proxy::common::client_adapter::CLIENT_ADAPTERS;
 use crate::proxy::debug_logger;
 use crate::proxy::handlers::common::{
-    apply_retry_strategy, build_token_error_headers, is_transient_token_error,
-    next_rotation_attempt, FailureStatusTracker, RequestRetryState, RetryStrategy,
+    apply_retry_strategy, build_token_error_headers, next_rotation_attempt, FailureStatusTracker,
+    RequestRetryState, RetryStrategy,
 };
 use crate::proxy::mappers::gemini::{unwrap_response, wrap_request_v2};
 use crate::proxy::pipeline::response_has_inline_image_data;

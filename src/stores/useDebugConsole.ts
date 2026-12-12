@@ -46,6 +46,11 @@ interface DebugConsoleState {
 
 const MAX_LOGS = 5000;
 
+// 防止并发调用 startListening（如 React StrictMode 双调用）重复注册监听，导致日志重复
+let listenPending = false;
+// startListening 仍在等待注册时调用了 stopListening：注册完成后立即注销
+let stopRequestedWhilePending = false;
+
 export const useDebugConsole = create<DebugConsoleState>((set, get) => ({
     isOpen: false,
     isEnabled: false,
@@ -164,19 +169,30 @@ export const useDebugConsole = create<DebugConsoleState>((set, get) => ({
         if (!isTauri()) return;
 
         const { unlistenFn } = get();
-        if (unlistenFn) return; // Already listening
+        if (unlistenFn || listenPending) return; // Already listening (or subscribing)
 
+        listenPending = true;
+        stopRequestedWhilePending = false;
         try {
             const unlisten = await listen<LogEntry>('log-event', (event) => {
                 get().addLog(event.payload);
             });
-            set({ unlistenFn: unlisten });
+            if (stopRequestedWhilePending) {
+                unlisten();
+            } else {
+                set({ unlistenFn: unlisten });
+            }
         } catch (error) {
             console.error('Failed to start listening for logs:', error);
+        } finally {
+            listenPending = false;
         }
     },
 
     stopListening: () => {
+        if (listenPending) {
+            stopRequestedWhilePending = true;
+        }
         const { unlistenFn } = get();
         if (unlistenFn) {
             unlistenFn();

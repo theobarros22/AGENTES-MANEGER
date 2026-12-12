@@ -87,7 +87,7 @@ export function getModelQuotaDisplay(modelId: string, model: ModelQuota | undefi
         .reduce<(typeof buckets)[number] | undefined>((chosen, bucket) =>
             !chosen || bucket.remaining_fraction < chosen.remaining_fraction ? bucket : chosen, undefined);
     const weekly = buckets.filter(bucket => /week|7d/i.test(`${bucket.window} ${bucket.bucket_id}`)
-        && bucket.remaining_fraction <= 0.015 && Date.parse(bucket.reset_time) > Date.now())
+        && bucket.remaining_fraction <= 0.001 && Date.parse(bucket.reset_time) > Date.now())
         .reduce<(typeof buckets)[number] | undefined>((chosen, bucket) =>
             !chosen || Date.parse(bucket.reset_time) > Date.parse(chosen.reset_time) ? bucket : chosen, undefined);
     return {
