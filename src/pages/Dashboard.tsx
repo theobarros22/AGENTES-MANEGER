@@ -1,3 +1,4 @@
+import ConnectedAccounts from '../components/dashboard/ConnectedAccounts';
 import { motion } from 'framer-motion';
 import {
     AlertTriangle,
@@ -449,6 +450,9 @@ function Dashboard() {
                         <AddAccountDialog onAdd={handleAddAccount} />
                     </div>
                 </header>
+
+                {/* Every connected account, per service: Antigravity pool, Claude Code and Codex */}
+                <ConnectedAccounts accounts={accounts} currentId={currentAccount?.id} />
 
                 {/* Controls: which quota window, which pool, and the auto quarantine switch */}
                 <div className="flex flex-wrap items-center gap-2 select-none">
