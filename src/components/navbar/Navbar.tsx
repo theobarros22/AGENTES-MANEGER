@@ -1,4 +1,4 @@
-import { LayoutDashboard, Users, KeySquare, Network, Activity, BarChart3, Settings, Lock, KeyRound, LayoutGrid, Bot, Workflow } from 'lucide-react';
+import { LayoutDashboard, Users, KeySquare, Network, Activity, BarChart3, Settings, Lock, KeyRound, LayoutGrid, Bot, Workflow, Wand2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useConfigStore } from '../../stores/useConfigStore';
 import { isTauri, isLinux } from '../../utils/env';
@@ -27,6 +27,7 @@ function Navbar() {
         { path: '/api-proxy', label: t('nav.proxy'), icon: Network, priority: 'high' },
         { path: '/apikey-fun', label: t('nav.apikey_fun', '中转站'), icon: KeyRound, priority: 'high' },
         { path: '/monitor', label: t('nav.call_records'), icon: Activity, priority: 'medium' },
+        { path: '/ui-generator', label: t('nav.ui_generator', 'Gerador de UI'), icon: Wand2, priority: 'medium' },
         { path: '/token-stats', label: t('nav.token_stats', 'Token 统计'), icon: BarChart3, priority: 'low' },
         { path: '/user-token', label: t('nav.user_token', 'User Tokens'), icon: KeySquare, priority: 'low' },
         { path: '/security', label: t('nav.security'), icon: Lock, priority: 'low' },

@@ -126,7 +126,8 @@
         "more": "More",
         "mini_view": "Mini View",
         "central": "Hub",
-        "orchestration": "Orchestration"
+        "orchestration": "Orchestration",
+        "ui_generator": "UI Generator"
     },
     "dashboard": {
         "view_mode_weighted_title": "Weighted availability (the lower of the 5h rolling window and weekly quota)",
@@ -3206,5 +3207,28 @@
             "pick": "Choose winner",
             "pick_hint": "Approves the already verified SHA {{sha}} and discards the other agents"
         }
+    },
+    "ui_generator": {
+        "title": "UI Generator",
+        "subtitle": "Describe a page or give a reference site. The gateway generates a single HTML file, with no external servers.",
+        "model": "Model",
+        "no_models": "No models available",
+        "prompt": "What to build",
+        "change_request": "What to change",
+        "prompt_placeholder": "E.g.: landing page for a barbershop with prices, testimonials and a booking button",
+        "change_placeholder": "E.g.: replace the hero with a carousel and round the buttons",
+        "reference": "Reference site (optional)",
+        "generate": "Generate page",
+        "refine": "Apply change",
+        "generating": "Generating…",
+        "new_page": "New page",
+        "versions": "Versions",
+        "empty_versions": "Nothing generated yet.",
+        "preview": "Preview",
+        "code": "Code",
+        "copy": "Copy",
+        "download": "Download .html",
+        "copied": "HTML copied",
+        "empty_preview": "The preview shows up here. Requires the proxy running and at least one active account."
     }
 }

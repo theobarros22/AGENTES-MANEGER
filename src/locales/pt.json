@@ -126,7 +126,8 @@
         "more": "Mais",
         "mini_view": "Mini visualização",
         "central": "Central",
-        "orchestration": "Orquestração"
+        "orchestration": "Orquestração",
+        "ui_generator": "Gerador de UI"
     },
     "dashboard": {
         "normal_rate": "Saudáveis",
@@ -3212,5 +3213,28 @@
             "pick": "Escolher vencedor",
             "pick_hint": "Aprova o SHA {{sha}}, já verificado, e descarta os outros agentes"
         }
+    },
+    "ui_generator": {
+        "title": "Gerador de UI",
+        "subtitle": "Descreva uma página ou informe um site de referência. O gateway gera um HTML único, sem servidores externos.",
+        "model": "Modelo",
+        "no_models": "Nenhum modelo disponível",
+        "prompt": "O que gerar",
+        "change_request": "O que mudar",
+        "prompt_placeholder": "Ex.: landing page de uma barbearia com preços, depoimentos e botão de agendar",
+        "change_placeholder": "Ex.: troque o hero por um carrossel e deixe os botões arredondados",
+        "reference": "Site de referência (opcional)",
+        "generate": "Gerar página",
+        "refine": "Aplicar mudança",
+        "generating": "Gerando…",
+        "new_page": "Nova página",
+        "versions": "Versões",
+        "empty_versions": "Nada gerado ainda.",
+        "preview": "Prévia",
+        "code": "Código",
+        "copy": "Copiar",
+        "download": "Baixar .html",
+        "copied": "HTML copiado",
+        "empty_preview": "A prévia aparece aqui. Requer o proxy em execução e ao menos uma conta ativa."
     }
 }
