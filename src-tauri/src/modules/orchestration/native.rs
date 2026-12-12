@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub const PROVIDERS: [&str; 2] = ["claude", "codex"];
 const POLL: Duration = Duration::from_secs(2);
 const SUMMARY_MAX: usize = 2_000;
+/// Início fixo da mensagem de parada por limite de uso; os avisos no celular a reconhecem.
+pub const QUOTA_MARK: &str = "Limite de uso da assinatura";
 
 pub type Bridge = Arc<dyn Fn(Value) -> Result<Value, String> + Send + Sync>;
 
@@ -339,7 +341,7 @@ fn run_job_once(
         "completed" => {}
         "quota" => {
             return Err(format!(
-                "Limite de uso da assinatura {} atingido. A tarefa não foi passada para outra conta; aguarde a renovação.",
+                "{QUOTA_MARK} {} atingido. A tarefa não foi passada para outra conta; aguarde a renovação.",
                 spec.provider
             ))
         }

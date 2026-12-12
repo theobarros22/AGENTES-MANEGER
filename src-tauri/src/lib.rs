@@ -1078,6 +1078,7 @@ pub fn run() {
             commands::proxy::get_proxy_db_disk_size,
             commands::proxy::test_model_connectivity,
             modules::central::central_command,
+            modules::notifications::notifications_command,
             modules::ui_generator::ui_generator_generate,
             commands::proxy::generate_api_key,
             commands::proxy::reload_proxy_accounts,

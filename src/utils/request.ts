@@ -59,6 +59,7 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
 
   // Central (projetos, conversas, conexões)
   'central_command': { url: '/api/central', method: 'POST' },
+  'notifications_command': { url: '/api/notifications', method: 'POST' },
 
   // Orchestration pilot (P0)
   'orchestration_command': { url: '/api/orchestration', method: 'POST' },
