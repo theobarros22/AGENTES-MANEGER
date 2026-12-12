@@ -1,6 +1,7 @@
 //! Executor nativo: a tarefa roda no Claude Code ou no Codex pelo supervisor da PR #5
 //! (`native_agents`), com `cwd` na worktree da tarefa e a conta ativa do serviço.
-//! Nunca troca de conta: limite de uso da assinatura encerra a tentativa.
+//! Nunca troca de conta: limite de uso da assinatura pausa a tarefa (`Stage::QuotaPaused`),
+//! que retoma na mesma conta quando a cota renova ou quando a pessoa manda retomar.
 //!
 //! O agente só edita arquivos. Quem faz o commit da entrega é este executor, depois que o
 //! agente termina; a verificação continua no checkout limpo do SHA entregue.
@@ -14,6 +15,69 @@ use std::time::{Duration, Instant};
 pub const PROVIDERS: [&str; 2] = ["claude", "codex"];
 const POLL: Duration = Duration::from_secs(2);
 const SUMMARY_MAX: usize = 2_000;
+
+/// Start of every quota-stop reason (also matched by the phone notices).
+pub const QUOTA_MARK: &str = "Limite de uso da assinatura";
+
+/// The account of the service ran out of quota during a run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct QuotaHit {
+    pub service: String,
+    pub account_id: Option<String>,
+    pub account_label: String,
+    pub session_id: Option<String>,
+    /// Unix ms when the client said the limit renews.
+    pub resets_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunError {
+    Quota(QuotaHit),
+    Failed(String),
+}
+
+impl From<String> for RunError {
+    fn from(e: String) -> Self {
+        RunError::Failed(e)
+    }
+}
+
+impl From<&str> for RunError {
+    fn from(e: &str) -> Self {
+        RunError::Failed(e.to_string())
+    }
+}
+
+impl RunError {
+    pub fn message(&self) -> String {
+        match self {
+            RunError::Failed(e) => e.clone(),
+            RunError::Quota(q) => quota_reason(q),
+        }
+    }
+}
+
+pub fn quota_reason(q: &QuotaHit) -> String {
+    let account = if q.account_label.is_empty() {
+        String::new()
+    } else {
+        format!(" (conta {})", q.account_label)
+    };
+    format!(
+        "{QUOTA_MARK} {}{account} atingido. A tarefa foi pausada onde parou, sem passar para outra conta.",
+        q.service
+    )
+}
+
+/// Where a run picks up after a quota pause, and which account it uses.
+#[derive(Debug, Clone, Default)]
+pub struct Resume {
+    /// Conversation to continue (only on the account that paused).
+    pub session_id: Option<String>,
+    pub account_id: Option<String>,
+    /// The user's paid API key (reserve turned on). Never logged or persisted in clear.
+    pub api_key: Option<String>,
+}
 
 pub type Bridge = Arc<dyn Fn(Value) -> Result<Value, String> + Send + Sync>;
 
@@ -54,7 +118,14 @@ pub fn parse(spec: &str) -> Result<Spec, String> {
     })
 }
 
-pub fn prompt(title: &str, brief: &str, attempt: u32, last_reason: &str, answers: &str) -> String {
+pub fn prompt(
+    title: &str,
+    brief: &str,
+    attempt: u32,
+    last_reason: &str,
+    answers: &str,
+    resumed: bool,
+) -> String {
     let mut out = format!(
         "Tarefa: {title}\n\n{}\n\n\
          Regras desta execução:\n\
@@ -70,6 +141,13 @@ pub fn prompt(title: &str, brief: &str, attempt: u32, last_reason: &str, answers
             "\n\nRespostas do usuário às suas perguntas:\n{}",
             answers.trim()
         ));
+    }
+    if resumed {
+        out.push_str(
+            "\n\nEsta execução retoma um trabalho pausado porque a cota da conta acabou. \
+             Os arquivos que você já alterou continuam nesta pasta: confira o estado atual \
+             antes de continuar e não refaça o que já está pronto.",
+        );
     }
     if attempt > 1 && !last_reason.trim().is_empty() {
         out.push_str(&format!(
@@ -94,6 +172,15 @@ fn default_bridge() -> Result<(Bridge, Duration), String> {
     Ok((bridge, POLL))
 }
 
+/// One request to the native supervisor (accounts snapshot, activate an account). Runs on its
+/// own thread so it never nests inside the caller's async runtime.
+pub fn call(payload: Value) -> Result<Value, String> {
+    let (bridge, _) = default_bridge()?;
+    std::thread::spawn(move || bridge(payload))
+        .join()
+        .map_err(|_| "Supervisor nativo falhou".to_string())?
+}
+
 pub struct Outcome {
     pub handoff: Value,
     pub job_id: String,
@@ -107,7 +194,8 @@ pub fn run(
     commit_message: &str,
     log: &Path,
     timeout: Duration,
-) -> Result<Outcome, String> {
+    resume: &Resume,
+) -> Result<Outcome, RunError> {
     let (bridge, poll) = default_bridge()?;
     run_with(
         &bridge,
@@ -118,6 +206,7 @@ pub fn run(
         commit_message,
         log,
         timeout,
+        resume,
     )
 }
 
@@ -131,8 +220,11 @@ pub fn run_with(
     commit_message: &str,
     log: &Path,
     timeout: Duration,
-) -> Result<Outcome, String> {
-    let (output, job_id) = run_job(bridge, poll, spec, worktree, prompt, true, log, timeout)?;
+    resume: &Resume,
+) -> Result<Outcome, RunError> {
+    let (output, job_id) = run_job(
+        bridge, poll, spec, worktree, prompt, true, log, timeout, resume,
+    )?;
     if git::status(worktree, false)?.is_empty() {
         // No edits: the agent may have stopped to ask the user a decision (ask_user).
         let said = summary(&output);
@@ -146,7 +238,9 @@ pub fn run_with(
                 job_id,
             });
         }
-        return Err("O agente terminou sem alterar arquivos".into());
+        return Err(RunError::Failed(
+            "O agente terminou sem alterar arquivos".into(),
+        ));
     }
     git::git(worktree, &["add", "-A"])?;
     let name = format!("user.name=Agente {}", spec.provider);
@@ -181,9 +275,13 @@ pub fn review(
     prompt: String,
     log: &Path,
     timeout: Duration,
-) -> Result<String, String> {
+    resume: &Resume,
+) -> Result<String, RunError> {
     let (bridge, poll) = default_bridge()?;
-    run_job(&bridge, poll, spec, cwd, prompt, false, log, timeout).map(|(out, _)| summary(&out))
+    run_job(
+        &bridge, poll, spec, cwd, prompt, false, log, timeout, resume,
+    )
+    .map(|(out, _)| summary(&out))
 }
 
 /// `PERGUNTA: ...` (+ optional `OPCOES: a | b`) in what the agent said.
@@ -221,22 +319,32 @@ fn run_job(
     edits: bool,
     log: &Path,
     timeout: Duration,
-) -> Result<(String, String), String> {
-    let started = bridge(json!({
+    resume: &Resume,
+) -> Result<(String, String), RunError> {
+    let mut request = json!({
         "action": "run",
         "provider": spec.provider,
         "model": spec.model,
         "cwd": worktree.to_string_lossy(),
         "prompt": prompt,
         "edits": edits,
-    }))?;
+    });
+    if let Some(key) = &resume.api_key {
+        request["auth"] = json!("api_key");
+        request["apiKey"] = json!(key);
+    } else if let (Some(sid), Some(account)) = (&resume.session_id, &resume.account_id) {
+        // The supervisor continues this conversation only if `account` is still the active one.
+        request["resumeSession"] = json!(sid);
+        request["resumeProfile"] = json!(account);
+    }
+    let started = bridge(request)?;
     let job_id = started
         .get("id")
         .and_then(Value::as_str)
         .ok_or("O supervisor nativo não devolveu o id da execução")?
         .to_string();
     let deadline = Instant::now() + timeout;
-    let (status, output) = loop {
+    let (status, output, job) = loop {
         std::thread::sleep(poll);
         let job = bridge(json!({ "action": "job", "id": job_id }))?;
         let output = job
@@ -257,32 +365,52 @@ fn run_job(
             .unwrap_or("")
             .to_string();
         if status != "queued" && status != "running" {
-            break (status, output);
+            break (status, output, job);
         }
         if Instant::now() >= deadline {
             let _ = bridge(json!({ "action": "cancel", "id": job_id }));
-            return Err(format!(
+            return Err(RunError::Failed(format!(
                 "Agente nativo excedeu {}s; execução cancelada",
                 timeout.as_secs()
-            ));
+            )));
         }
     };
     match status.as_str() {
         "completed" => {}
         "quota" => {
-            return Err(format!(
-                "Limite de uso da assinatura {} atingido. A tarefa não foi passada para outra conta; aguarde a renovação.",
-                spec.provider
-            ))
+            let text = |k: &str| {
+                job.get(k)
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+            };
+            return Err(RunError::Quota(QuotaHit {
+                service: spec.provider.clone(),
+                account_id: text("profile_id"),
+                account_label: text("profile_label").unwrap_or_default(),
+                session_id: text("session_id"),
+                resets_at: job
+                    .get("quota_resets_at")
+                    .and_then(Value::as_f64)
+                    .map(|s| (s * 1000.0) as i64),
+            }));
         }
         "no_accounts" => {
-            return Err(format!(
+            return Err(RunError::Failed(format!(
                 "Nenhuma conta ativa de {} na página Agentes",
                 spec.provider
+            )))
+        }
+        "busy" => {
+            return Err(RunError::Failed(
+                "Já existe uma tarefa nativa em execução; tente de novo depois".into(),
             ))
         }
-        "busy" => return Err("Já existe uma tarefa nativa em execução; tente de novo depois".into()),
-        other => return Err(format!("Agente nativo terminou com estado {other}")),
+        other => {
+            return Err(RunError::Failed(format!(
+                "Agente nativo terminou com estado {other}"
+            )))
+        }
     }
     Ok((output, job_id))
 }

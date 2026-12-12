@@ -106,7 +106,7 @@ fn comparison_status(cmp: &Comparison, tasks: &[Task]) -> &'static str {
         "queued"
     } else if stages
         .iter()
-        .any(|s| matches!(s, Stage::Running | Stage::Verifying))
+        .any(|s| matches!(s, Stage::Running | Stage::Verifying | Stage::QuotaPaused))
     {
         "running"
     } else if cmp.task_ids.iter().filter_map(of).any(eligible) {

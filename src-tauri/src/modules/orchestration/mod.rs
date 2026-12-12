@@ -17,7 +17,10 @@ mod compare;
 pub mod git;
 pub mod model;
 pub mod native;
+mod quota;
 mod team;
+
+pub use quota::{set_notice_hook, NoticeHook};
 
 use model::*;
 use serde_json::{json, Value};
@@ -52,6 +55,7 @@ pub fn global() -> Result<Arc<Orchestrator>, String> {
     }
     let created = Orchestrator::open(data_root()?)?;
     *slot = Some(created.clone());
+    quota::start_ticker(&created);
     Ok(created)
 }
 
@@ -250,6 +254,10 @@ impl Orchestrator {
             "get_team" => self.get_team(req(&payload, "teamId")?),
             "retry_role" => self.retry_role(&payload),
             "answer_question" => self.answer_question(&payload),
+            "resume_quota" => self.resume_quota(&payload),
+            "check_quota" => Ok(self.quota_tick()),
+            "get_quota_policy" => self.get_quota_policy(),
+            "set_quota_policy" => self.set_quota_policy(&payload),
             other => Err(format!("Ação desconhecida: {other}")),
         }
     }
@@ -281,6 +289,8 @@ impl Orchestrator {
             "comparisons": comparisons,
             "teams": teams,
             "questions": team::open_questions(&tasks),
+            "quotaPaused": quota::open_pauses(&tasks),
+            "notices": self.lock_state().notices.clone(),
         }))
     }
 
@@ -446,6 +456,7 @@ impl Orchestrator {
             candidate_label: candidate.map(|(_, l, _)| l.to_string()).unwrap_or_default(),
             team_id: None,
             questions: vec![],
+            quota_pauses: vec![],
         };
         task.waiting_reason = waiting_reason(&task);
         let seq = state.next_seq.max(1);
@@ -606,7 +617,7 @@ impl Orchestrator {
         executor: &str,
         project: &Project,
     ) {
-        let (worktree, brief, candidate, title, last_reason, answers) = {
+        let (worktree, brief, candidate, title, last_reason, answers, task) = {
             let state = self.lock_state();
             let Ok(idx) = Self::task_idx(&state, task_id) else {
                 return;
@@ -628,6 +639,7 @@ impl Orchestrator {
                         .map(|e| e.reason.clone())
                         .unwrap_or_default(),
                     team::answers_text(t),
+                    t.clone(),
                 ),
                 None => return,
             }
@@ -640,16 +652,21 @@ impl Orchestrator {
                 "{title}\n\nTarefa {task_id}, tentativa {attempt}, agente {}",
                 spec.replace(':', "/")
             );
-            let run = native::parse(spec).and_then(|spec| {
-                native::run(
-                    &spec,
-                    Path::new(&worktree.path),
-                    native::prompt(&title, &brief, attempt, &last_reason, &answers),
-                    &message,
-                    &log,
-                    Duration::from_secs(project.executor_timeout_secs),
-                )
-            });
+            let resume = self.resume_for(&task, attempt, 0);
+            let resumed = task.resumed_pause(attempt, 0).is_some();
+            let run = native::parse(spec)
+                .map_err(native::RunError::from)
+                .and_then(|spec| {
+                    native::run(
+                        &spec,
+                        Path::new(&worktree.path),
+                        native::prompt(&title, &brief, attempt, &last_reason, &answers, resumed),
+                        &message,
+                        &log,
+                        Duration::from_secs(project.executor_timeout_secs),
+                        &resume,
+                    )
+                });
             let (outcome, handoff) = match run {
                 Ok(o) => (Ok(()), o.handoff),
                 Err(e) => (Err(e), Value::Null),
@@ -688,6 +705,7 @@ impl Orchestrator {
                 },
             ),
             ("ORQ_ANSWERS", answers),
+            ("ORQ_RESUME_MODE", quota::resume_mode(&task, attempt, 0)),
         ];
         let run = git::run_shell(
             command,
@@ -696,22 +714,28 @@ impl Orchestrator {
             &log,
             Duration::from_secs(project.executor_timeout_secs),
         );
-        let outcome = match run {
-            Ok(r) if r.timed_out => Err(format!(
-                "Executor excedeu {}s na tentativa {attempt}",
-                project.executor_timeout_secs
-            )),
-            Ok(r) if r.exit_code != Some(0) => Err(format!(
-                "Executor terminou com código {:?} na tentativa {attempt}",
-                r.exit_code
-            )),
-            Ok(_) => Ok(()),
-            Err(e) => Err(e),
-        };
         let handoff: Value = std::fs::read(&handoff)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or(Value::Null);
+        // A simulated executor reports an exhausted account with {"quotaExhausted": true, ...}.
+        let quota = handoff
+            .get("quotaExhausted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let outcome = match run {
+            _ if quota => Err(native::RunError::Quota(quota::hit_from(&handoff))),
+            Ok(r) if r.timed_out => Err(native::RunError::Failed(format!(
+                "Executor excedeu {}s na tentativa {attempt}",
+                project.executor_timeout_secs
+            ))),
+            Ok(r) if r.exit_code != Some(0) => Err(native::RunError::Failed(format!(
+                "Executor terminou com código {:?} na tentativa {attempt}",
+                r.exit_code
+            ))),
+            Ok(_) => Ok(()),
+            Err(e) => Err(native::RunError::Failed(e)),
+        };
         self.finish_executor(
             task_id,
             attempt,
@@ -728,7 +752,7 @@ impl Orchestrator {
         task_id: &str,
         attempt: u32,
         project: &Project,
-        outcome: Result<(), String>,
+        outcome: Result<(), native::RunError>,
         handoff: &Value,
         actor: &str,
     ) {
@@ -762,6 +786,15 @@ impl Orchestrator {
                 return;
             }
         }
+        let outcome = match outcome {
+            Err(native::RunError::Quota(hit)) => {
+                // Stop where it was: no delivery, no attempt spent, resume point recorded.
+                self.on_quota_locked(task_id, attempt, 0, None, hit);
+                return;
+            }
+            Err(native::RunError::Failed(e)) => Err(e),
+            Ok(()) => Ok(()),
+        };
         let result =
             outcome.and_then(|_| self.record_delivery_locked(task_id, attempt, handoff, actor));
         if let Err(reason) = result {
@@ -1372,6 +1405,10 @@ fn waiting_reason(task: &Task) -> String {
             Some(q) => format!("{} pergunta: {}", q.asked_by, q.question),
             None => "Aguardando sua resposta".into(),
         },
+        Stage::QuotaPaused => match task.open_pause() {
+            Some(p) => p.message.clone(),
+            None => "Pausada por cota".into(),
+        },
     }
 }
 
@@ -1415,6 +1452,7 @@ fn next_actions(task: &Task) -> Vec<Value> {
             out.push(json!({"action": "retry_role", "label": "Repetir papel"}));
             out.push(json!({"action": "deliver", "label": "Registrar nova entrega"}));
         }
+        Stage::QuotaPaused => out.push(json!({"action": "resume_quota", "label": "Retomar agora"})),
         Stage::Ready => {
             out.push(json!({"action": "integrate", "sha": approved_sha(task), "label": "Confirmar integração"}));
             out.push(json!({"action": "deliver", "label": "Registrar nova entrega"}));

@@ -609,6 +609,9 @@ fn native_executor_commits_agent_edits_and_stops_on_quota() {
                 }
                 Ok(json!({"id": format!("job{n}")}))
             }
+            "snapshot" => Ok(
+                json!({"profiles": [{"id": "p1", "provider": "claude", "label": "A", "enabled": true}]}),
+            ),
             "job" => {
                 let quota = p["id"] == "job1";
                 Ok(json!({"status": if quota { "quota" } else { "completed" },
@@ -632,21 +635,19 @@ fn native_executor_commits_agent_edits_and_stops_on_quota() {
     let id = task["id"].as_str().unwrap().to_string();
     call(&orch, json!({"action": "start", "taskId": id}));
 
-    let fixing = wait_stage(&orch, &id, "fixing");
-    assert!(fixing["lastReason"]
+    let paused = wait_stage(&orch, &id, "quota_paused");
+    assert!(paused["lastReason"]
         .as_str()
         .unwrap()
-        .contains("Limite de uso"));
+        .starts_with(native::QUOTA_MARK));
     assert_eq!(
         runs.load(Ordering::SeqCst),
         1,
         "quota must not start another run"
     );
 
-    call(
-        &orch,
-        json!({"action": "retry", "taskId": id, "attempt": 1}),
-    );
+    // Manual resume by the user; the same attempt continues.
+    call(&orch, json!({"action": "resume_quota", "taskId": id}));
     let review = wait_stage(&orch, &id, "in_review");
     let d = &review["currentDelivery"];
     assert_eq!(d["check"]["status"], "passed");
@@ -669,7 +670,11 @@ fn native_executor_commits_agent_edits_and_stops_on_quota() {
         .filter(|c| c["action"] == "run")
         .nth(1)
         .unwrap();
-    assert!(second["prompt"].as_str().unwrap().contains("tentativa 2"));
+    assert!(second["prompt"]
+        .as_str()
+        .unwrap()
+        .contains("retoma um trabalho pausado"));
+    assert_eq!(review["attempt"], 1, "a pausa por cota não gasta tentativa");
     *native::TEST_BRIDGE.lock().unwrap() = None;
 }
 
@@ -1002,4 +1007,370 @@ fn native_team_dev_asks_user_and_native_reviewer_reads_without_edits() {
         "revisor usa checkout próprio"
     );
     *native::TEST_BRIDGE.lock().unwrap() = None;
+}
+
+// ----- Pausa por cota ------------------------------------------------------------------------
+
+/// Simulated implementer: the first run leaves a partial, uncommitted edit and reports that the
+/// account ran out; the resumed run must find that edit, see ORQ_RESUME_MODE and finish.
+const QUOTA_EXECUTOR: &str = r#"
+set -e
+if [ -z "$ORQ_RESUME_MODE" ]; then
+  echo metade > parcial.txt
+  printf '{"quotaExhausted": true, "service": "simulado", "account": "Conta A", "sessionId": "s-1"}' > "$ORQ_HANDOFF"
+  exit 1
+fi
+test "$(cat parcial.txt)" = metade
+echo "$ORQ_RESUME_MODE" > modo.txt
+echo 2 > value.txt
+rm parcial.txt
+git add -A
+git -c user.name=executor -c user.email=executor@local commit -qm "retomada $ORQ_ATTEMPT"
+printf '{"summary":"terminado depois da pausa"}' > "$ORQ_HANDOFF"
+"#;
+
+fn due_now(orch: &Arc<Orchestrator>, task: &str) {
+    let mut state = orch.lock_state();
+    let idx = Orchestrator::task_idx(&state, task).unwrap();
+    for p in state.tasks[idx].quota_pauses.iter_mut() {
+        p.next_check_at = 0;
+    }
+}
+
+#[test]
+fn quota_pauses_without_spending_attempt_and_resumes_where_it_stopped() {
+    let (dir, repo, orch) = fixture();
+    let notices = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let n = notices.clone();
+    set_notice_hook(Arc::new(move |v: &Value| n.lock().unwrap().push(v.clone())));
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Cota", "repoPath": repo, "baseRef": "main",
+               "verifyCommand": VERIFY, "executorCommand": QUOTA_EXECUTOR, "maxAttempts": 1}),
+    );
+    let task = call(
+        &orch,
+        json!({"action": "create_task", "projectId": project["id"], "title": "Tarefa longa"}),
+    );
+    let id = task["id"].as_str().unwrap().to_string();
+    call(&orch, json!({"action": "start", "taskId": id}));
+    let paused = wait_stage(&orch, &id, "quota_paused");
+    assert_eq!(paused["attempt"], 1);
+    assert_eq!(paused["deliveries"].as_array().unwrap().len(), 0);
+    assert_eq!(paused["nextActions"][0]["action"], "resume_quota");
+    let pause = &paused["quotaPauses"][0];
+    assert_eq!(pause["accountLabel"], "Conta A");
+    assert_eq!(pause["sessionId"], "s-1");
+    assert_eq!(pause["resume"], "running");
+    assert_eq!(pause["headSha"], paused["worktree"]["baseSha"]);
+    // No renewal time: first automatic check after the configured interval (30 min).
+    let wait_ms = pause["nextCheckAt"].as_i64().unwrap() - pause["pausedAt"].as_i64().unwrap();
+    assert!((29 * 60_000..=31 * 60_000).contains(&wait_ms), "{wait_ms}");
+    let listed = call(&orch, json!({"action": "list"}));
+    assert_eq!(listed["quotaPaused"][0]["taskId"], id);
+    assert_eq!(listed["notices"][0]["kind"], "quota_paused");
+
+    // Not due yet: nothing happens. Survives a restart.
+    assert_eq!(
+        call(&orch, json!({"action": "check_quota"}))["resumed"],
+        json!([])
+    );
+    drop(orch);
+    let orch = Orchestrator::open(dir.path().join("orq")).unwrap();
+    assert_eq!(
+        call(&orch, json!({"action": "get_task", "taskId": id}))["stage"],
+        "quota_paused"
+    );
+
+    // Renewal time passed: resumes alone, same attempt, edits kept, and the max_attempts of 1
+    // is not exhausted by the pause.
+    due_now(&orch, &id);
+    let tick = call(&orch, json!({"action": "check_quota"}));
+    assert_eq!(tick["resumed"], json!([id]));
+    let review = wait_stage(&orch, &id, "in_review");
+    assert_eq!(review["attempt"], 1);
+    assert_eq!(review["currentDelivery"]["check"]["status"], "passed");
+    let wt = PathBuf::from(review["worktree"]["path"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(wt.join("modo.txt")).unwrap().trim(),
+        "same_account"
+    );
+    assert!(review["quotaPauses"][0]["resumedAt"].is_i64());
+    assert_eq!(review["quotaPauses"][0]["resumedBy"], "supervisor");
+
+    // Repeating the resume after it happened changes nothing.
+    let again = call(&orch, json!({"action": "resume_quota", "taskId": id}));
+    assert_eq!(again["duplicate"], true);
+
+    let kinds: Vec<String> = notices
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|v| v["taskId"] == id)
+        .map(|v| v["kind"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(kinds, ["quota_paused", "quota_resumed"]);
+    assert!(notices.lock().unwrap()[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Retoma sozinha"));
+}
+
+#[test]
+fn quota_reported_renewal_time_sets_the_automatic_check() {
+    let (_dir, repo, orch) = fixture();
+    let reset = chrono::Utc::now().timestamp() + 7_200;
+    let exec = format!(
+        r#"printf '{{"quotaExhausted": true, "service": "simulado", "resetsAt": {reset}}}' > "$ORQ_HANDOFF"; exit 1"#
+    );
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Cota", "repoPath": repo, "baseRef": "main",
+               "verifyCommand": VERIFY, "executorCommand": exec}),
+    );
+    let task = call(
+        &orch,
+        json!({"action": "create_task", "projectId": project["id"], "title": "T"}),
+    );
+    let id = task["id"].as_str().unwrap().to_string();
+    call(&orch, json!({"action": "start", "taskId": id}));
+    let paused = wait_stage(&orch, &id, "quota_paused");
+    let p = &paused["quotaPauses"][0];
+    assert_eq!(p["resetsAt"], reset * 1000);
+    assert_eq!(p["nextCheckAt"], reset * 1000 + 60_000);
+
+    // Resuming hits the limit again: still attempt 1, a second pause with a longer backoff
+    // when no renewal time is known.
+    call(&orch, json!({"action": "resume_quota", "taskId": id}));
+    let paused = wait_stage(&orch, &id, "quota_paused");
+    assert_eq!(paused["attempt"], 1);
+    assert_eq!(paused["quotaPauses"].as_array().unwrap().len(), 2);
+}
+
+/// Native agent: automatic resume only on the account that ran out, continuing its
+/// conversation; another active account waits for the user's click.
+#[test]
+fn native_quota_resumes_only_on_the_same_account() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let (_dir, repo, orch) = fixture();
+    let runs = Arc::new(AtomicU32::new(0));
+    let active = Arc::new(Mutex::new("prof-a".to_string()));
+    let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let (r, a, s) = (runs.clone(), active.clone(), seen.clone());
+    let bridge: native::Bridge = Arc::new(move |p: Value| {
+        s.lock().unwrap().push(p.clone());
+        match p["action"].as_str().unwrap() {
+            "run" => {
+                let n = r.fetch_add(1, Ordering::SeqCst) + 1;
+                if n == 3 {
+                    let cwd = PathBuf::from(p["cwd"].as_str().unwrap());
+                    std::fs::write(cwd.join("value.txt"), "2\n").unwrap();
+                }
+                Ok(json!({"id": format!("job{n}")}))
+            }
+            "job" => {
+                let id = p["id"].as_str().unwrap();
+                if id == "job3" {
+                    Ok(json!({"status": "completed", "output": "[output] feito\n"}))
+                } else {
+                    Ok(
+                        json!({"status": "quota", "output": "", "profile_id": "prof-a",
+                              "profile_label": "Pessoal", "session_id": "sess-1",
+                              "quota_resets_at": 1.0}),
+                    )
+                }
+            }
+            "snapshot" => {
+                let act = a.lock().unwrap().clone();
+                Ok(json!({"profiles": [
+                    {"id": "prof-a", "provider": "claude", "label": "Pessoal", "enabled": act == "prof-a"},
+                    {"id": "prof-b", "provider": "claude", "label": "Trabalho", "enabled": act == "prof-b"}]}))
+            }
+            "update" => {
+                *a.lock().unwrap() = p["id"].as_str().unwrap().to_string();
+                Ok(json!({"saved": true}))
+            }
+            other => Ok(json!({"ignored": other})),
+        }
+    });
+    *native::TEST_BRIDGE.lock().unwrap() = Some((bridge, Duration::from_millis(10)));
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Nativo", "repoPath": repo, "baseRef": "main",
+               "verifyCommand": VERIFY, "executorCommand": "native:claude:sonnet"}),
+    );
+    let task = call(
+        &orch,
+        json!({"action": "create_task", "projectId": project["id"], "title": "Valor"}),
+    );
+    let id = task["id"].as_str().unwrap().to_string();
+    call(&orch, json!({"action": "start", "taskId": id}));
+    let paused = wait_stage(&orch, &id, "quota_paused");
+    assert_eq!(paused["quotaPauses"][0]["accountId"], "prof-a");
+    assert_eq!(paused["quotaPauses"][0]["accountLabel"], "Pessoal");
+    assert!(paused["lastReason"]
+        .as_str()
+        .unwrap()
+        .contains("conta Pessoal"));
+
+    // Same account active at renewal: resumes alone and asks to continue the conversation.
+    due_now(&orch, &id);
+    assert_eq!(
+        call(&orch, json!({"action": "check_quota"}))["resumed"],
+        json!([id])
+    );
+    wait_stage(&orch, &id, "quota_paused");
+
+    // The user activated another account in the meantime: no automatic resume there.
+    *active.lock().unwrap() = "prof-b".into();
+    due_now(&orch, &id);
+    let tick = call(&orch, json!({"action": "check_quota"}));
+    assert_eq!(tick["waiting"], json!([id]));
+    let waiting = call(&orch, json!({"action": "get_task", "taskId": id}));
+    assert_eq!(waiting["stage"], "quota_paused");
+    assert!(waiting["waitingReason"]
+        .as_str()
+        .unwrap()
+        .contains("Trabalho"));
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+    // One click: resume with the account the user picked.
+    let resumed = call(
+        &orch,
+        json!({"action": "resume_quota", "taskId": id, "profileId": "prof-b"}),
+    );
+    assert!(resumed["task"]["lastReason"]
+        .as_str()
+        .unwrap()
+        .contains("conta Trabalho"));
+    let review = wait_stage(&orch, &id, "in_review");
+    assert_eq!(review["attempt"], 1);
+
+    let calls = seen.lock().unwrap().clone();
+    let run_calls: Vec<&Value> = calls.iter().filter(|c| c["action"] == "run").collect();
+    assert!(run_calls[0].get("resumeSession").is_none());
+    assert_eq!(run_calls[1]["resumeSession"], "sess-1");
+    assert_eq!(run_calls[1]["resumeProfile"], "prof-a");
+    assert!(run_calls[2]["prompt"]
+        .as_str()
+        .unwrap()
+        .contains("retoma um trabalho pausado"));
+    assert!(calls
+        .iter()
+        .any(|c| c["action"] == "update" && c["id"] == "prof-b"));
+    // Only the user's click activated an account.
+    assert_eq!(calls.iter().filter(|c| c["action"] == "update").count(), 1);
+    *native::TEST_BRIDGE.lock().unwrap() = None;
+}
+
+#[test]
+fn api_key_reserve_continues_without_pausing_and_key_is_never_shown() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let (dir, repo, orch) = fixture();
+    let runs = Arc::new(AtomicU32::new(0));
+    let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let (r, s) = (runs.clone(), seen.clone());
+    let bridge: native::Bridge = Arc::new(move |p: Value| {
+        s.lock().unwrap().push(p.clone());
+        match p["action"].as_str().unwrap() {
+            "run" => {
+                let n = r.fetch_add(1, Ordering::SeqCst) + 1;
+                if n == 2 {
+                    let cwd = PathBuf::from(p["cwd"].as_str().unwrap());
+                    std::fs::write(cwd.join("value.txt"), "2\n").unwrap();
+                }
+                Ok(json!({"id": format!("job{n}")}))
+            }
+            "job" if p["id"] == "job1" => Ok(json!({"status": "quota", "output": "",
+                "profile_id": "prof-a", "profile_label": "Pessoal"})),
+            "job" => Ok(json!({"status": "completed", "output": "[output] feito\n"})),
+            other => Ok(json!({"ignored": other})),
+        }
+    });
+    *native::TEST_BRIDGE.lock().unwrap() = Some((bridge, Duration::from_millis(10)));
+    let key = "sk-ant-reserva-de-teste-123";
+    // The reserve cannot be turned on without a key; the key is never returned.
+    assert!(orch
+        .dispatch(json!({"action": "set_quota_policy", "service": "claude", "apiReserve": true}))
+        .is_err());
+    let policy = call(
+        &orch,
+        json!({"action": "set_quota_policy", "service": "claude", "apiKey": key, "apiReserve": true}),
+    );
+    assert_eq!(policy["services"]["claude"]["apiReserve"], true);
+    assert_eq!(policy["services"]["claude"]["hasKey"], true);
+    assert!(!policy.to_string().contains(key));
+
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Nativo", "repoPath": repo, "baseRef": "main",
+               "verifyCommand": VERIFY, "executorCommand": "native:claude:sonnet"}),
+    );
+    let task = call(
+        &orch,
+        json!({"action": "create_task", "projectId": project["id"], "title": "Valor"}),
+    );
+    let id = task["id"].as_str().unwrap().to_string();
+    call(&orch, json!({"action": "start", "taskId": id}));
+    let review = wait_stage(&orch, &id, "in_review");
+    assert_eq!(review["attempt"], 1);
+    assert_eq!(review["quotaPauses"][0]["resumedWith"], "api_key");
+    let calls = seen.lock().unwrap().clone();
+    let run_calls: Vec<&Value> = calls.iter().filter(|c| c["action"] == "run").collect();
+    assert!(run_calls[0].get("apiKey").is_none());
+    assert_eq!(run_calls[1]["auth"], "api_key");
+    assert_eq!(run_calls[1]["apiKey"], key);
+    let listed = call(&orch, json!({"action": "list"}));
+    assert_eq!(listed["notices"][0]["kind"], "quota_fallback");
+    assert!(!listed.to_string().contains(key));
+    let stored = std::fs::read_to_string(dir.path().join("orq/state.json")).unwrap();
+    assert!(!stored.contains(key), "a chave fica cifrada no estado");
+
+    // Turning the reserve off goes back to pausing.
+    call(
+        &orch,
+        json!({"action": "set_quota_policy", "service": "claude", "clearKey": true}),
+    );
+    let policy = call(&orch, json!({"action": "get_quota_policy"}));
+    assert_eq!(policy["services"]["claude"]["hasKey"], false);
+    *native::TEST_BRIDGE.lock().unwrap() = None;
+}
+
+#[test]
+fn team_reviewer_out_of_quota_pauses_and_resumes_on_the_same_sha() {
+    let (_dir, repo, orch) = fixture();
+    let dev = r#"echo 2 > value.txt && git add -A && git -c user.name=d -c user.email=d@l commit -qm dev"#;
+    let qa = r#"
+if [ -z "$ORQ_RESUME_MODE" ]; then
+  printf '{"verdict": "quota_exhausted", "service": "simulado", "account": "QA"}' > "$ORQ_VERDICT"
+else
+  printf '{"verdict": "approve", "notes": "ok depois da pausa"}' > "$ORQ_VERDICT"
+fi
+"#;
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Equipe", "repoPath": repo, "baseRef": "main",
+               "verifyCommand": VERIFY}),
+    );
+    let team = call(
+        &orch,
+        json!({"action": "create_team", "projectId": project["id"], "title": "Valor",
+               "brief": "Troque", "start": true,
+               "roles": [{"role": "dev", "executorCommand": dev},
+                         {"role": "qa", "executorCommand": qa}]}),
+    );
+    let team_id = team["id"].as_str().unwrap().to_string();
+    let task_id = team["taskId"].as_str().unwrap().to_string();
+    let paused = wait_team(&orch, &team_id, "quota_paused");
+    assert_eq!(paused["pipeline"][1]["status"], "quota_paused");
+    let task = call(&orch, json!({"action": "get_task", "taskId": task_id}));
+    let pause = &task["quotaPauses"][0];
+    assert_eq!(pause["resume"], "team_review");
+    assert_eq!(pause["roleIndex"], 1);
+    assert_eq!(pause["sha"], task["currentDelivery"]["headSha"]);
+
+    call(&orch, json!({"action": "resume_quota", "taskId": task_id}));
+    let review = wait_team(&orch, &team_id, "in_review");
+    assert_eq!(review["pipeline"][1]["status"], "approved");
+    assert_eq!(review["attempt"], 1);
 }

@@ -113,6 +113,30 @@ Regras que os testes cobrem:
 - Reinício durante a revisão marca o papel em execução como sem parecer.
 - Implementador e revisor nativos (simulados): pergunta, resposta no prompt, revisor sem edição e em checkout próprio.
 
+## Pausa por cota
+
+Quando a conta ativa do serviço do agente (Claude Code ou Codex) esgota a cota, a tarefa vai para **Pausada por cota** (`quota_paused`) em vez de gastar a tentativa. Vale para tarefas comuns, Comparar agentes, Equipes (implementador e revisores) e pedidos da Central. O supervisor **nunca** troca de conta sozinho. Código em `orchestration/quota.rs`, cartões em `src/pages/orchestration/QuotaPauses.tsx`.
+
+O ponto de retomada (`task.quotaPauses[]`) guarda: serviço, conta que esgotou, tentativa, papel, SHA em revisão, HEAD do branch, conversa do agente (`sessionId`) e o horário de renovação informado pelo CLI (`rate_limit_event.resetsAt` no Claude Code; `resets_in_seconds` ou "try again in …" no Codex). Edições não commitadas ficam na worktree da tarefa.
+
+| Como retoma | O que acontece |
+|---|---|
+| Sozinha | Passado o horário de renovação (+1 min), e só se **a mesma conta** continua ativa, a mesma tentativa roda de novo continuando a conversa (`--resume`). Sem horário informado, verifica a cada `recheckMinutes` (padrão 30), dobrando até 6 h se a cota ainda não voltou |
+| Conta ativa mudou | Não retoma sozinha; o cartão avisa e espera o clique |
+| "Retomar agora" | Retoma na conta ativa do serviço. Em outra conta a conversa recomeça a partir dos arquivos da worktree |
+| "Ativar esta conta e retomar" | O clique da pessoa ativa a conta escolhida (uma ativa por serviço) e retoma |
+| Reserva por chave de API | Opcional, por serviço, só se a pessoa ligar e cadastrar a chave paga. A tarefa não pausa: continua na mesma tentativa pela chave (`ANTHROPIC_API_KEY` / `CODEX_API_KEY`, home própria, endpoint oficial). A chave fica cifrada com a chave do app e só chega ao processo do CLI pelo stdin do worker |
+
+| Ação | Campos |
+|---|---|
+| `resume_quota` | `taskId`, `profileId` (opcional, ativa essa conta), `useApiKey` (opcional) |
+| `check_quota` | — (o app roda sozinho a cada 20 s) |
+| `get_quota_policy` / `set_quota_policy` | `recheckMinutes`, `service`, `apiReserve`, `apiKey`, `clearKey`. A chave nunca é devolvida |
+
+Avisos: `list.notices` (últimos 100) e `set_notice_hook` recebem `quota_paused`, `quota_resumed` e `quota_fallback` com `{kind, taskId, title, service, account, resetsAt, message, at}`. O motivo da pausa começa com `native::QUOTA_MARK` ("Limite de uso da assinatura") e o da retomada com "Retomada após a cota".
+
+Executores simulados: o implementador grava em `ORQ_HANDOFF` `{"quotaExhausted": true, "service", "account", "resetsAt"}`; o revisor grava em `ORQ_VERDICT` `{"verdict": "quota_exhausted", ...}`. Na retomada recebem `ORQ_RESUME_MODE` (`same_account`, `account:<nome>` ou `api_key`).
+
 ## Como reproduzir
 
 Testes de aceite (Linux/macOS, precisam de `git` e `sh`):

@@ -7,9 +7,9 @@ import { QuestionCard } from './Questions';
 
 type TeamStatus =
   | 'queued' | 'implementing' | 'verifying' | 'reviewing' | 'role_error' | 'waiting_user'
-  | 'fixing' | 'awaiting_you' | 'approved' | 'integrated' | 'blocked' | 'uncertain' | 'discarded';
+  | 'fixing' | 'awaiting_you' | 'approved' | 'integrated' | 'blocked' | 'uncertain' | 'discarded' | 'quota_paused';
 type RoleKind = 'dev' | 'reviewer' | 'qa';
-type RoleStatus = 'pending' | 'working' | 'delivered' | 'running' | 'approved' | 'requested_changes' | 'asked_user' | 'error' | 'blocked';
+type RoleStatus = 'pending' | 'working' | 'delivered' | 'running' | 'approved' | 'requested_changes' | 'asked_user' | 'error' | 'blocked' | 'quota_paused';
 
 interface PipelineRole { index: number; role: RoleKind; label: string; executor: string; status: RoleStatus }
 
@@ -19,7 +19,7 @@ interface RoleRun {
   label: string;
   sha: string;
   attempt: number;
-  status: 'running' | 'approved' | 'requested_changes' | 'asked_user' | 'error' | 'superseded';
+  status: 'running' | 'approved' | 'requested_changes' | 'asked_user' | 'error' | 'superseded' | 'quota_paused';
   notes: string;
   startedAt: number;
   finishedAt: number | null;
@@ -55,6 +55,7 @@ const ROLE_STYLE: Record<RoleStatus, string> = {
   approved: 'border-emerald-300 bg-emerald-50 dark:bg-emerald-900/20',
   requested_changes: 'border-orange-300 bg-orange-50 dark:bg-orange-900/20',
   asked_user: 'border-amber-300 bg-amber-50 dark:bg-amber-900/20',
+  quota_paused: 'border-amber-300 bg-amber-50 dark:bg-amber-900/20',
   error: 'border-red-300 bg-red-50 dark:bg-red-900/20',
   blocked: 'border-red-300 bg-red-50 dark:bg-red-900/20',
 };

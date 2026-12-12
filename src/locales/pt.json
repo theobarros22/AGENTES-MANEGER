@@ -3308,7 +3308,31 @@
             "run_requested_changes": "Pediu ajustes",
             "run_asked_user": "Perguntou",
             "run_error": "Sem parecer",
-            "run_superseded": "Substituído por nova entrega"
+            "run_superseded": "Substituído por nova entrega",
+            "status_quota_paused": "Pausada por cota",
+            "role_status_quota_paused": "Pausado por cota"
+        },
+        "quota": {
+            "title": "Pausadas por cota ({{count}})",
+            "ran_out": "A cota de {{service}}{{account}} acabou",
+            "renews_at": "Renova às {{time}}. A tarefa retoma sozinha nessa conta.",
+            "next_check": "Sem horário de renovação informado. Próxima verificação às {{time}}.",
+            "kept": "Tentativa {{attempt}} continua de onde parou · HEAD {{sha}}",
+            "resume_now": "Retomar agora",
+            "use_account": "Ativar esta conta e retomar",
+            "pick_account": "Outra conta de {{service}}",
+            "use_api": "Continuar com a chave de API",
+            "resumed": "Tarefa retomada",
+            "settings": "Quando a cota acabar",
+            "settings_hint": "A tarefa pausa onde está, sem gastar tentativa, e retoma quando a cota da mesma conta renovar. O app nunca troca de conta sozinho. A reserva por chave de API é opcional, usa a sua chave paga (cobrança por uso) e só vale se você ligar.",
+            "recheck": "Sem horário de renovação, verificar a cada (min)",
+            "reserve": "Reserva por chave de API: {{service}}",
+            "reserve_on": "Usar a chave quando a cota acabar",
+            "key_saved": "Chave cadastrada (cifrada)",
+            "key_placeholder": "Cole a chave de API",
+            "save": "Salvar",
+            "remove_key": "Remover chave",
+            "saved": "Configuração salva"
         }
     },
     "ui_generator": {
