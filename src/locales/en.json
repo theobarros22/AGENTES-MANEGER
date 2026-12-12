@@ -3079,7 +3079,8 @@
             "projects": "Code projects",
             "projects_hint": "Folders and repositories",
             "agent": "Agents at work",
-            "agent_hint": "Requests that change code"
+            "agent_hint": "Requests that change code",
+            "all_projects": "All projects"
         },
         "no_conversations": "No conversations yet.",
         "projects": {
@@ -3108,7 +3109,21 @@
             "remove": "Remove from the hub (does not delete the folder)",
             "scan": "Find repositories",
             "scan_hint": "Looks for git repositories up to two levels below the folder",
-            "title": "Code projects"
+            "title": "Code projects",
+            "add_all": "Add all",
+            "all_hint": "Work folders on your computer and GitHub repositories. Open a project to give tasks to the agents and follow their progress.",
+            "all_title": "All projects",
+            "browse_drives": "Browse drives",
+            "changed_n": "{{count}} changed",
+            "close": "Close",
+            "discover": "Find on this computer",
+            "filter_projects": "Filter projects",
+            "idle": "no open tasks",
+            "new_count": "{{count}} new",
+            "not_git": "Folder without git",
+            "questions_n": "{{count}} questions",
+            "review_n": "{{count}} to review",
+            "running_n": "{{count}} running"
         },
         "recent": "Recent",
         "tools": {
@@ -3152,7 +3167,36 @@
             "check_failed": "test failed",
             "check_running": "testing…",
             "check_timeout": "test timed out",
-            "check_error": "test error"
+            "check_error": "test error",
+            "add_agent": "Add agent",
+            "add_reviewer": "Add reviewer",
+            "agent": "Agent",
+            "mode_compare": "Compare",
+            "mode_compare_hint": "2 to 4 agents try the same task; you pick the best",
+            "mode_single": "One agent",
+            "mode_single_hint": "One agent does the task",
+            "mode_team": "Team",
+            "mode_team_hint": "One agent codes; the others review and test the same SHA",
+            "one_at_a_time": "The supervisor runs one agent at a time; the others wait their turn.",
+            "remove_agent": "Remove this agent",
+            "reviewer": "Reviewer",
+            "submit_many": "Send to the agents"
+        },
+        "project": {
+            "back": "All projects",
+            "chats": "Conversations in this project",
+            "clean": "no local changes",
+            "needs_git": "Agents work in git worktrees. Run \"git init\" in this folder to request tasks here.",
+            "not_found": "Project not found.",
+            "open_n": "{{count}} open",
+            "questions": "Agents are waiting for your answer"
+        },
+        "browser": {
+            "add_this": "Add this folder",
+            "depth": "Levels",
+            "empty": "No subfolders.",
+            "scan_here": "Find repositories here",
+            "up": "Parent folder"
         }
     },
     "orchestration": {
@@ -3328,5 +3372,16 @@
         "download": "Download .html",
         "copied": "HTML copied",
         "empty_preview": "The preview shows up here. Requires the proxy running and at least one active account."
+    },
+    "palette": {
+        "empty": "Nothing found.",
+        "hint": "↑↓ to choose, Enter to open. Filters: @ projects, # tasks, > conversations, / pages.",
+        "kind_chat": "Conversation",
+        "kind_page": "Page",
+        "kind_project": "Project",
+        "kind_task": "Task",
+        "open": "Search",
+        "placeholder": "Search projects, conversations, tasks and pages",
+        "title": "Quick search"
     }
 }

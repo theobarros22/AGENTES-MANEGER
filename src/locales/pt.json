@@ -3085,7 +3085,8 @@
             "projects": "Projetos de código",
             "projects_hint": "Pastas e repositórios",
             "agent": "Agentes trabalhando",
-            "agent_hint": "Pedidos que mudam o código"
+            "agent_hint": "Pedidos que mudam o código",
+            "all_projects": "Todos os projetos"
         },
         "no_conversations": "Nenhuma conversa ainda.",
         "projects": {
@@ -3114,7 +3115,21 @@
             "remove": "Tirar da Central (não apaga a pasta)",
             "scan": "Procurar repositórios",
             "scan_hint": "Procura repositórios git até dois níveis abaixo da pasta",
-            "title": "Projetos de código"
+            "title": "Projetos de código",
+            "add_all": "Adicionar todos",
+            "all_hint": "Pastas de trabalho do seu computador e repositórios do GitHub. Abra um projeto para pedir tarefas aos agentes e acompanhar o andamento.",
+            "all_title": "Todos os projetos",
+            "browse_drives": "Navegar pelas unidades",
+            "changed_n": "{{count}} alterados",
+            "close": "Fechar",
+            "discover": "Encontrar no computador",
+            "filter_projects": "Filtrar projetos",
+            "idle": "sem tarefas abertas",
+            "new_count": "{{count}} novos",
+            "not_git": "Pasta sem git",
+            "questions_n": "{{count}} perguntas",
+            "review_n": "{{count}} para revisar",
+            "running_n": "{{count}} rodando"
         },
         "recent": "Recentes",
         "tools": {
@@ -3158,7 +3173,36 @@
             "check_failed": "teste falhou",
             "check_running": "testando…",
             "check_timeout": "teste excedeu o tempo",
-            "check_error": "erro no teste"
+            "check_error": "erro no teste",
+            "add_agent": "Adicionar agente",
+            "add_reviewer": "Adicionar revisor",
+            "agent": "Agente",
+            "mode_compare": "Comparar",
+            "mode_compare_hint": "2 a 4 agentes tentam a mesma tarefa; você escolhe o melhor",
+            "mode_single": "Um agente",
+            "mode_single_hint": "Um agente faz a tarefa",
+            "mode_team": "Equipe",
+            "mode_team_hint": "Um agente programa; os outros revisam e testam o mesmo SHA",
+            "one_at_a_time": "O supervisor roda um agente por vez; os outros esperam a vez.",
+            "remove_agent": "Tirar este agente",
+            "reviewer": "Revisor",
+            "submit_many": "Enviar aos agentes"
+        },
+        "browser": {
+            "add_this": "Adicionar esta pasta",
+            "depth": "Níveis",
+            "empty": "Nenhuma subpasta.",
+            "scan_here": "Procurar repositórios aqui",
+            "up": "Pasta acima"
+        },
+        "project": {
+            "back": "Todos os projetos",
+            "chats": "Conversas deste projeto",
+            "clean": "sem alterações locais",
+            "needs_git": "Os agentes trabalham em worktrees do git. Rode \"git init\" nesta pasta para pedir tarefas aqui.",
+            "not_found": "Projeto não encontrado.",
+            "open_n": "{{count}} abertas",
+            "questions": "Os agentes estão esperando sua resposta"
         }
     },
     "orchestration": {
@@ -3334,5 +3378,16 @@
         "download": "Baixar .html",
         "copied": "HTML copiado",
         "empty_preview": "A prévia aparece aqui. Requer o proxy em execução e ao menos uma conta ativa."
+    },
+    "palette": {
+        "empty": "Nada encontrado.",
+        "hint": "↑↓ para escolher, Enter para abrir. Filtros: @ projetos, # tarefas, > conversas, / páginas.",
+        "kind_chat": "Conversa",
+        "kind_page": "Página",
+        "kind_project": "Projeto",
+        "kind_task": "Tarefa",
+        "open": "Buscar",
+        "placeholder": "Buscar projetos, conversas, tarefas e páginas",
+        "title": "Busca rápida"
     }
 }

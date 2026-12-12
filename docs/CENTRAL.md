@@ -1,6 +1,6 @@
 # Central: um lugar só para projetos, conversas, agentes e conexões
 
-Página `/central` (item **Central** no menu). Inspirada na funcionalidade do AgentsRoom
+Tela inicial do app (`/`, primeiro item **Central** no menu; `/central` continua funcionando). O Painel de contas foi para `/dashboard`. Inspirada na funcionalidade do AgentsRoom
 estudada em [AGENTSROOM_ORCHESTRATION_PLAN.md](AGENTSROOM_ORCHESTRATION_PLAN.md), sem copiar
 marca, textos ou visual.
 
@@ -10,8 +10,9 @@ marca, textos ou visual.
 |------|-------------|--------|
 | 1 | Tela inicial com pedido livre, projetos de código (pasta local, busca de repositórios, clonar do GitHub), conversas com os modelos do gateway (contexto do projeto, tokens e tempo por resposta), login no GitHub (device flow, gh CLI ou token) com token cifrado, atalhos para as outras ferramentas | feita (PR #14) |
 | 2 | "Pedir ao agente" de verdade: a conversa vira tarefa do piloto de orquestração (PR #10) e roda no executor nativo (PR #5) numa worktree do projeto; resposta com diff e revisão presa ao SHA | **feita** (ver "Pedir ao agente") |
-| 3 | Respostas em streaming, markdown e blocos de código com copiar; anexar arquivos do projeto à conversa | depois |
-| 4 | Agentes programados e acionados (horário, webhook), paleta Ctrl+K (`@` agentes, `#` tarefas, `/` arquivos), perguntas estruturadas do agente como cartões | depois |
+| 3 | Central como tela inicial; **Todos os projetos** (encontrar no computador, navegar por qualquer unidade, status de cada projeto); página do projeto com **Um agente / Comparar / Equipe**; cartões de pergunta; busca rápida **Ctrl+K** | **feita** (ver "Fase 3") |
+| 3b | Modo **Dividir**: um planejador quebra a tarefa, cada agente faz uma parte na sua worktree, as partes são integradas num branch e testadas juntas | próxima PR |
+| 4 | Respostas em streaming, markdown e blocos de código com copiar; anexar arquivos do projeto à conversa; agentes programados (horário, webhook) | depois |
 | 5 | Outras conexões com login próprio (GitLab, Linear, Slack…) no mesmo cofre cifrado | quando houver uso |
 
 ## Como funciona
@@ -60,6 +61,17 @@ Na tela inicial, o seletor **Pedir ao agente** (ou o item **Agentes trabalhando*
 5. Se a assinatura chegar ao limite, a tentativa vai para "Em correção" com esse motivo. Nada é passado para outra conta.
 
 Uma tarefa nativa por vez (regra do supervisor da #5). Por tarefa, o executor só pode ser `native:...` ou `external`; comandos de shell continuam sendo configuração do projeto.
+
+## Fase 3: todos os projetos e vários agentes
+
+- **Encontrar no computador** (`projects_discover`) procura repositórios git nas pastas de trabalho comuns da pasta do usuário (Documentos, Projetos, code, source/repos, GitHub, Desktop, `.codex/worktrees`…), até 3 níveis.
+- **Navegar pelas unidades** (`drives_list`, `fs_list`) lista as unidades (C:, J:… no Windows; `/`, `/Volumes`, `/mnt`, `/media` fora dele) e as pastas, com marca de git. Dá para adicionar a pasta atual ou **procurar repositórios aqui** com 1 a 5 níveis (`projects_scan` com `depth`). Pastas pesadas (`node_modules`, `target`, `AppData`, `Windows`, `Program Files`…) e ocultas são puladas; a busca para em 25 mil pastas.
+- O acesso amplo serve só para **achar e abrir** projetos. Os agentes continuam trabalhando apenas dentro da worktree de cada tarefa.
+- Cada projeto mostra branch, último commit, arquivos alterados, tarefas rodando, para revisar e perguntas abertas. Clicar abre a **página do projeto**: perguntas dos agentes (responder ali), pedido com **Um agente**, **Comparar** (2 a 4 agentes na mesma tarefa, você escolhe o SHA vencedor) ou **Equipe** (um programa; revisor e QA olham o mesmo SHA), lista de tarefas com diff e teste, e as conversas do projeto.
+- Comparar e Equipe iniciam vários agentes nativos de uma vez, mas o supervisor roda um por vez: o executor nativo espera a vez (trava dentro do app e nova tentativa quando o supervisor responde "ocupado") em vez de falhar.
+- **Ctrl+K** (ou Cmd+K) abre a busca rápida em qualquer tela: páginas, projetos, conversas e tarefas. Filtros: `@` projetos, `#` tarefas, `>` conversas, `/` páginas.
+
+Verificação: `cargo test --lib central` (6) e `modules::orchestration` com `--test-threads=1` (16, 6 rodadas seguidas sem falha), `npm test` (22 arquivos), `check:i18n`, `tsc`. Ponta a ponta com servidor headless, `vite` e CLI `claude` simulado: encontrar 4 repositórios numa pasta de usuário de teste, adicionar todos, comparar 3 agentes (os três esperaram a vez e chegaram a "Em revisão" com teste passando), equipe Dev + QA + Revisor com pergunta do QA respondida na página do projeto. Capturas em `/mnt/project-files/central/fase3/`. Falta testar no Windows com unidades reais e os CLIs de verdade.
 
 ## Verificação feita
 
