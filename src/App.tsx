@@ -39,6 +39,7 @@ const Settings = lazy(() => import('./pages/Settings'));
 const Central = lazy(() => import('./pages/Central'));
 const NativeAgents = lazy(() => import('./pages/NativeAgents'));
 const Orchestration = lazy(() => import('./pages/Orchestration'));
+const UiGenerator = lazy(() => import('./pages/UiGenerator'));
 
 // 官方 Hub 更新提示每进程只飘一次（避免 React StrictMode 双挂载重复弹）
 let hubUpdateNoticeShown = false;
@@ -101,6 +102,11 @@ const router = createBrowserRouter([
       {
         path: 'apikey-fun',
         element: <ApiKeyFun />,
+        errorElement: <RouteErrorPage />,
+      },
+      {
+        path: 'ui-generator',
+        element: <UiGenerator />,
         errorElement: <RouteErrorPage />,
       },
       {
