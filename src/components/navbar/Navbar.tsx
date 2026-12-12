@@ -22,7 +22,7 @@ function Navbar() {
         { path: '/', label: t('nav.dashboard'), icon: LayoutDashboard, priority: 'high' },
         { path: '/central', label: t('nav.central', 'Central'), icon: LayoutGrid, priority: 'high' },
         { path: '/accounts', label: t('nav.accounts'), icon: Users, priority: 'high' },
-        { path: '/native-agents', label: 'Agentes', icon: Bot, priority: 'high' },
+        { path: '/native-agents', label: t('nav.native_agents', 'Agentes'), icon: Bot, priority: 'high' },
         { path: '/orchestration', label: t('nav.orchestration', 'Orchestration'), icon: Workflow, priority: 'medium' },
         { path: '/api-proxy', label: t('nav.proxy'), icon: Network, priority: 'high' },
         { path: '/apikey-fun', label: t('nav.apikey_fun', '中转站'), icon: KeyRound, priority: 'high' },

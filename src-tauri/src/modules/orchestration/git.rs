@@ -9,6 +9,10 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn base_git(cwd: &Path) -> Command {
     let mut command = Command::new("git");
+    // Task worktrees live under the app data dir; deep repositories easily pass the
+    // 260-character Windows path limit there unless Git uses long paths.
+    #[cfg(windows)]
+    command.args(["-c", "core.longpaths=true"]);
     command
         .arg("-C")
         .arg(cwd)
@@ -87,12 +91,21 @@ pub fn head(dir: &Path) -> Result<String, String> {
 }
 
 /// Porcelain status; `tracked_only` ignores untracked build outputs.
+///
+/// `--no-optional-locks`: a plain `git status` refreshes the index and briefly holds
+/// `index.lock`. The panel polls the task (and its worktree status) while the agent works
+/// there, and an agent's `git add`/`git commit` that hit that moment failed with
+/// "index.lock: File exists", ending the attempt for no reason.
 pub fn status(dir: &Path, tracked_only: bool) -> Result<String, String> {
-    if tracked_only {
-        git(dir, &["status", "--porcelain", "--untracked-files=no"])
+    let untracked = if tracked_only {
+        "--untracked-files=no"
     } else {
-        git(dir, &["status", "--porcelain", "--untracked-files=all"])
-    }
+        "--untracked-files=all"
+    };
+    git(
+        dir,
+        &["--no-optional-locks", "status", "--porcelain", untracked],
+    )
 }
 
 pub struct ShellRun {
@@ -114,8 +127,12 @@ pub fn run_shell(
     let err = out.try_clone().map_err(|e| e.to_string())?;
     #[cfg(windows)]
     let mut command = {
+        // cmd.exe does not follow the MSVC argument-quoting rules that `arg` applies, so a
+        // command with quotes (e.g. `npm test -- "a b"`) would arrive mangled. Pass the line
+        // verbatim: `/S /C "<line>"` makes cmd strip only the outer pair of quotes.
+        use std::os::windows::process::CommandExt;
         let mut c = Command::new("cmd");
-        c.arg("/C").arg(command_line);
+        c.raw_arg(format!("/S /C \"{command_line}\""));
         c
     };
     #[cfg(not(windows))]

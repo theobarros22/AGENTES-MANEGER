@@ -222,6 +222,9 @@ def find_cli(provider):
         candidates += [Path(os.environ.get('LOCALAPPDATA', '')) /
             'Programs/OpenAI/Codex/bin/codex.exe'] if provider == 'codex' else []
     found = shutil.which(name)
+    if not found and os.name == 'nt':
+        # npm installs claude/codex as .cmd shims; which() honours PATHEXT without the suffix.
+        found = shutil.which(provider)
     if found:
         candidates.insert(0, Path(found))
     for candidate in candidates:
@@ -618,6 +621,201 @@ def start_worker(store, jid):
         'worker', jid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **opts)
 
 
+# ---------------------------------------------------------------------------
+# Account overview (read-only): who is logged in on each profile and how much of the
+# subscription's 5-hour and weekly windows is left. Tokens are read from the profile's own
+# CLI home only to ask the provider for this account's usage; they never leave this process,
+# are never logged and are never returned. Nothing here switches accounts automatically.
+CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
+CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage'
+USAGE_AGENT = 'AGENTES-MANEGER (leitura de cota)'
+
+
+def _read_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def _iso(value):
+    """Epoch seconds/ms or ISO text -> ISO 8601 UTC text, or None."""
+    if value is None or value == '':
+        return None
+    if isinstance(value, (int, float)):
+        seconds = value / 1000 if value > 1e12 else value
+        return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(seconds))
+    return str(value)[:40]
+
+
+def _window(used, resets_at):
+    try:
+        used = float(used)
+    except (TypeError, ValueError):
+        return None
+    used = max(0.0, min(100.0, used))
+    return {'used_percent': round(used, 1), 'remaining_percent': round(100 - used),
+        'resets_at': _iso(resets_at)}
+
+
+def _http_json(url, headers, timeout):
+    import urllib.request
+    request = urllib.request.Request(url, headers={**headers, 'User-Agent': USAGE_AGENT,
+        'Accept': 'application/json'})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read(1_000_000).decode('utf-8'))
+
+
+def _jwt_claims(token):
+    import base64
+    try:
+        part = token.split('.')[1]
+        return json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4)))
+    except Exception:
+        return {}
+
+
+def claude_usage(profile, fetch=_http_json, timeout=8):
+    home = Path(profile['home'])
+    account = (_read_json(home / '.claude.json') or {}).get('oauthAccount') or {}
+    oauth = (_read_json(home / '.credentials.json') or {}).get('claudeAiOauth') or {}
+    result = {'email': account.get('emailAddress'), 'plan': oauth.get('subscriptionType'),
+        'connected': bool(oauth.get('accessToken')), 'five_hour': None, 'weekly': None,
+        'source': None, 'error': None}
+    token = oauth.get('accessToken')
+    if not token:
+        result['error'] = 'Login necessário'
+        return result
+    expires = oauth.get('expiresAt')
+    if isinstance(expires, (int, float)) and expires / (1000 if expires > 1e12 else 1) < time.time():
+        result['error'] = 'Sessão expirada. Use a conta numa tarefa ou clique em Entrar para renovar.'
+        return result
+    try:
+        data = fetch(CLAUDE_USAGE_URL, {'Authorization': f'Bearer {token}',
+            'anthropic-beta': 'oauth-2025-04-20'}, timeout)
+    except Exception as error:
+        result['error'] = f'Cota indisponível agora ({type(error).__name__})'
+        return result
+    for key, name in (('five_hour', 'five_hour'), ('seven_day', 'weekly')):
+        block = data.get(key) if isinstance(data, dict) else None
+        if isinstance(block, dict):
+            result[name] = _window(block.get('utilization'), block.get('resets_at'))
+    result['source'] = 'api'
+    return result
+
+
+def _codex_windows(limits):
+    """Accepts the backend shape (primary_window) and the CLI session shape (primary)."""
+    out = {'five_hour': None, 'weekly': None}
+    if not isinstance(limits, dict):
+        return out
+    for key in ('primary_window', 'secondary_window', 'primary', 'secondary'):
+        block = limits.get(key)
+        if not isinstance(block, dict):
+            continue
+        minutes = block.get('window_minutes') or block.get('window_duration_mins')
+        if minutes is None and block.get('limit_window_seconds') is not None:
+            minutes = (int(block['limit_window_seconds']) + 59) // 60
+        resets = block.get('resets_at') or block.get('reset_at')
+        if resets is None and block.get('reset_after_seconds', block.get('resets_in_seconds')) is not None:
+            resets = time.time() + float(block.get('reset_after_seconds', block.get('resets_in_seconds')))
+        window = _window(block.get('used_percent'), resets)
+        slot = 'weekly' if (minutes or 0) >= 1440 else 'five_hour' if minutes else (
+            'five_hour' if key.startswith('primary') else 'weekly')
+        if window and out[slot] is None:
+            out[slot] = window
+    return out
+
+
+def _codex_session_limits(home, max_files=20):
+    """Latest rate-limit snapshot the Codex CLI wrote to its own session logs (offline)."""
+    files = sorted((home / 'sessions').rglob('rollout-*.jsonl'), key=lambda p: p.stat().st_mtime,
+        reverse=True)[:max_files] if (home / 'sessions').is_dir() else []
+    for path in files:
+        try:
+            lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            if '"rate_limits"' not in line:
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            payload = event.get('payload', event) if isinstance(event, dict) else {}
+            limits = payload.get('rate_limits') if isinstance(payload, dict) else None
+            if isinstance(limits, dict):
+                return limits, path.stat().st_mtime
+    return None, None
+
+
+def codex_usage(profile, fetch=_http_json, timeout=8):
+    home = Path(profile['home'])
+    tokens = (_read_json(home / 'auth.json') or {}).get('tokens') or {}
+    claims = _jwt_claims(tokens.get('id_token') or '')
+    auth = claims.get('https://api.openai.com/auth') or {}
+    result = {'email': claims.get('email'), 'plan': auth.get('chatgpt_plan_type'),
+        'connected': bool(tokens.get('access_token')), 'five_hour': None, 'weekly': None,
+        'source': None, 'error': None}
+    if tokens.get('access_token'):
+        headers = {'Authorization': f"Bearer {tokens['access_token']}"}
+        if tokens.get('account_id'):
+            headers['ChatGPT-Account-Id'] = str(tokens['account_id'])
+        try:
+            data = fetch(CODEX_USAGE_URL, headers, timeout)
+            if isinstance(data, dict):
+                result.update(_codex_windows(data.get('rate_limit')))
+                result['plan'] = data.get('plan_type') or result['plan']
+                if result['five_hour'] or result['weekly']:
+                    result['source'] = 'api'
+                    return result
+        except Exception as error:
+            result['error'] = f'Cota indisponível agora ({type(error).__name__})'
+    limits, seen = _codex_session_limits(home)
+    if limits:
+        result.update(_codex_windows(limits))
+        result.update(source='sessao', updated_at=_iso(seen), error=None)
+    elif not tokens.get('access_token'):
+        result['error'] = 'Login necessário'
+    return result
+
+
+def account_usage(profile, fetch=_http_json):
+    reader = claude_usage if profile['provider'] == 'claude' else codex_usage
+    try:
+        return reader(profile, fetch=fetch)
+    except Exception as error:  # never break the overview because of one profile
+        return {'connected': False, 'five_hour': None, 'weekly': None, 'source': None,
+            'error': f'Falha ao ler a conta ({type(error).__name__})'}
+
+
+def overview(store, fetch=_http_json):
+    """Profiles with login, plan, quota windows and last use, for the Contas page and Painel."""
+    from concurrent.futures import ThreadPoolExecutor
+    profiles = store.profiles()
+    with store.db() as db:
+        rows = db.execute('SELECT profile_id, MAX(created) AS last, COUNT(*) AS total, '
+            "SUM(status='running') AS running FROM jobs WHERE profile_id IS NOT NULL GROUP BY profile_id").fetchall()
+        last_status = {r['profile_id']: r['status'] for r in db.execute(
+            'SELECT profile_id, status FROM jobs j WHERE created = (SELECT MAX(created) FROM jobs '
+            'WHERE profile_id = j.profile_id) AND profile_id IS NOT NULL')}
+    stats = {r['profile_id']: dict(r) for r in rows}
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(profiles)))) as pool:
+        usages = list(pool.map(lambda p: account_usage(p, fetch), profiles))
+    accounts = []
+    for profile, usage in zip(profiles, usages):
+        stat = stats.get(profile['id'], {})
+        accounts.append({'id': profile['id'], 'provider': profile['provider'], 'label': profile['label'],
+            'active': bool(profile['enabled']), 'email': usage.get('email'), 'plan': usage.get('plan'),
+            'connected': bool(usage.get('connected')), 'five_hour': usage.get('five_hour'),
+            'weekly': usage.get('weekly'), 'source': usage.get('source'),
+            'updated_at': usage.get('updated_at') or _iso(time.time()), 'error': usage.get('error'),
+            'last_used': stat.get('last'), 'jobs': stat.get('total') or 0,
+            'running': bool(stat.get('running')), 'last_status': last_status.get(profile['id'])})
+    return {'accounts': accounts}
+
+
 def bridge(store, request):
     """Allowlisted JSON boundary used by Tauri and the authenticated headless admin API."""
     action = request.get('action')
@@ -625,6 +823,8 @@ def bridge(store, request):
         jobs = [{k: v for k, v in j.items() if k not in ('prompt', 'output')}
             for j in store.jobs()]
         return {'profiles': store.profiles(), 'jobs': jobs}
+    if action == 'overview':
+        return overview(store)
     if action == 'add':
         return store.add_profile(request.get('provider'), request.get('label'))
     if action == 'auth':

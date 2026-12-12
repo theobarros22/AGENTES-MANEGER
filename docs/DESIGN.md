@@ -78,6 +78,7 @@ Os tokens ficam em `tailwind.config.js`.
 | Área | Estado |
 | --- | --- |
 | Tokens, fontes, tema escuro padrão, foco, fundo | Feito |
+| Contas: abas Antigravity / Claude Code / Codex com a mesma linha e as mesmas barras de cota; Painel com "Contas conectadas" | Feito |
 | Painel (`src/pages/Dashboard.tsx`, `components/dashboard/*`) | Feito |
 | Barras de cota (`components/accounts/GroupQuotaCard.tsx`, usadas em Contas e no mini painel) | Feito |
 | Menu superior (`components/navbar/*`) | Pendente: aguarda a PR #7, que reescreve o menu |

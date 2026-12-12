@@ -486,9 +486,10 @@ impl Orchestrator {
         let base_sha = git::resolve_commit(&repo, &project.base_ref)?;
         let branch = format!("orq/{}", task.id);
         let wt_path = self.root.join("worktrees").join(&task.id);
-        if wt_path.exists() {
-            return Err(format!("Worktree já existe: {}", wt_path.display()));
-        }
+        // The task is still queued, so nothing recorded this worktree or branch: they are
+        // leftovers of a start interrupted before it was persisted (crash, failed check).
+        // Without this cleanup the task could never start again.
+        discard_unrecorded_worktree(&repo, &wt_path, &branch);
         git::git(
             &repo,
             &[
@@ -501,8 +502,15 @@ impl Orchestrator {
             ],
         )?;
         // Base SHA must be verified before launching anything in the worktree.
-        let actual = git::head(&wt_path)?;
+        let actual = match git::head(&wt_path) {
+            Ok(sha) => sha,
+            Err(e) => {
+                discard_unrecorded_worktree(&repo, &wt_path, &branch);
+                return Err(e);
+            }
+        };
         if actual != base_sha {
+            discard_unrecorded_worktree(&repo, &wt_path, &branch);
             return Err(format!(
                 "Worktree iniciou em {actual}, esperado SHA base {base_sha}"
             ));
@@ -1311,6 +1319,31 @@ fn verify_in_clean_checkout(
         run.duration_ms,
         "checkout limpo e exclusivo; fontes inalteradas".into(),
     ))
+}
+
+/// Removes a task worktree and its `orq/<task>` branch that no record points to.
+fn discard_unrecorded_worktree(repo: &Path, wt_path: &Path, branch: &str) {
+    if wt_path.exists() {
+        let _ = git::git(
+            repo,
+            &["worktree", "remove", "--force", &wt_path.to_string_lossy()],
+        );
+        let _ = std::fs::remove_dir_all(wt_path);
+    }
+    let _ = git::git(repo, &["worktree", "prune"]);
+    if git::git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .is_ok()
+    {
+        let _ = git::git(repo, &["branch", "-D", branch]);
+    }
 }
 
 fn floor_boundary(text: &str, mut at: usize) -> usize {
