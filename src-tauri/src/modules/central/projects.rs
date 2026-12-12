@@ -194,7 +194,7 @@ pub(crate) fn discover_in(home: &Path) -> Vec<ScanHit> {
             break;
         }
     }
-    hits.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    hits.sort_by_key(|a| a.name.to_lowercase());
     hits
 }
 
@@ -275,7 +275,7 @@ pub fn scan_depth(root: &str, max_depth: usize) -> Result<Vec<ScanHit>, String> 
             }
         }
     }
-    hits.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    hits.sort_by_key(|a| a.name.to_lowercase());
     Ok(hits)
 }
 
@@ -351,7 +351,7 @@ pub fn list_dir(path: &str) -> Result<(String, Option<String>, Vec<DirEntry>), S
             path: strip_verbatim(&e.path()),
         })
         .collect();
-    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    entries.sort_by_key(|a| a.name.to_lowercase());
     entries.truncate(1_000);
     let parent = dir.parent().map(strip_verbatim);
     Ok((strip_verbatim(&dir), parent, entries))
