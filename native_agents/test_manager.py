@@ -156,6 +156,9 @@ if mode == 'claude_quota':
 if mode == 'api_key':
     ok = (os.environ.get('CODEX_API_KEY') == 'sk-test-reserva-123'
           and home.parts[-2:] == ('api', 'codex') and not os.environ.get('OPENAI_API_KEY'))
+    if not ok:
+        print('diag', bool(os.environ.get('CODEX_API_KEY')), home.parts[-2:],
+              bool(os.environ.get('OPENAI_API_KEY')), file=sys.stderr, flush=True)
     print(json.dumps({'type':'turn.completed' if ok else 'turn.failed','usage':{}}), flush=True)
     sys.exit(0 if ok else 1)
 if mode == 'quota_no_session':
@@ -372,7 +375,7 @@ sys.exit(1)
         m.run_job(self.store, j['id'], {'codex': self.fake_client('api_key')}, timeout=5,
             api_key='sk-test-reserva-123')
         result = self.store.job(j['id'])
-        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['status'], 'completed', result['output'])
         self.assertEqual(result['profile_id'], 'api-codex')
         with self.store.db() as db:
             dump = '\n'.join(str(tuple(r)) for t in ('jobs', 'events') for r in db.execute(f'SELECT * FROM {t}'))
