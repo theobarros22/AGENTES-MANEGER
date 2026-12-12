@@ -2,7 +2,8 @@ import { request as invoke } from '../../utils/request';
 
 export type Stage =
   | 'queued' | 'running' | 'verifying' | 'in_review' | 'fixing'
-  | 'ready' | 'integrated' | 'uncertain' | 'blocked' | 'discarded';
+  | 'ready' | 'integrated' | 'uncertain' | 'blocked' | 'discarded'
+  | 'team_review' | 'waiting_user';
 
 export interface Project {
   id: string;
@@ -37,8 +38,9 @@ export interface Delivery {
 }
 
 export interface NextAction {
-  action: 'start' | 'deliver' | 'retry' | 'decide' | 'integrate' | 'pick_winner';
+  action: 'start' | 'deliver' | 'retry' | 'decide' | 'integrate' | 'pick_winner' | 'retry_role' | 'answer_question';
   comparisonId?: string;
+  questionId?: string;
   label: string;
   choice?: 'approve' | 'request_changes';
   sha?: string | null;
@@ -61,6 +63,8 @@ export interface TaskView {
   currentDelivery: Delivery | null;
   comparisonId?: string;
   candidateLabel?: string;
+  teamId?: string;
+  questions?: Question[];
   decisions: { id: string; sha: string; actor: string; choice: string; at: number }[];
   // get_task only
   diff?: string;
@@ -69,6 +73,24 @@ export interface TaskView {
   branchHead?: string | null;
   worktreeDirty?: boolean;
   events?: { seq: number; from: Stage | null; to: Stage; reason: string; actor: string; at: number }[];
+}
+
+/** ask_user card raised by an agent. `taskId`/`taskTitle`/`teamId` come with `list`. */
+export interface Question {
+  id: string;
+  askedBy: string;
+  roleIndex: number;
+  sha: string | null;
+  attempt: number;
+  question: string;
+  options: string[];
+  askedAt: number;
+  answer: string | null;
+  answeredBy: string | null;
+  answeredAt: number | null;
+  taskId?: string;
+  taskTitle?: string;
+  teamId?: string | null;
 }
 
 export const STAGE_STYLE: Record<Stage, string> = {
@@ -82,9 +104,11 @@ export const STAGE_STYLE: Record<Stage, string> = {
   uncertain: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300',
   blocked: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
   discarded: 'bg-gray-100 text-gray-500 line-through dark:bg-base-300 dark:text-gray-500',
+  team_review: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300',
+  waiting_user: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
 };
 
-export const ACTIVE: Stage[] = ['running', 'verifying'];
+export const ACTIVE: Stage[] = ['running', 'verifying', 'team_review'];
 export const short = (sha?: string | null) => (sha ? sha.slice(0, 10) : '—');
 export const call = <T,>(payload: Record<string, unknown>) => invoke<T>('orchestration_command', { payload });
 

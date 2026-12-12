@@ -21,7 +21,7 @@ Os dados ficam em `<diretório de dados>/orchestration` (`state.json`, `worktree
 
 ## Contrato
 
-As chamadas são `{"action": ..., ...}`. As ações são `list`, `get_task`, `create_project`, `create_task`, `start`, `deliver`, `retry`, `decide` e `integrate`, mais `create_comparison`, `start_comparison`, `get_comparison` e `pick_winner` de [Comparar agentes](#comparar-agentes).
+As chamadas são `{"action": ..., ...}`. As ações são `list`, `get_task`, `create_project`, `create_task`, `start`, `deliver`, `retry`, `decide` e `integrate`, mais `create_comparison`, `start_comparison`, `get_comparison` e `pick_winner` de [Comparar agentes](#comparar-agentes) e `create_team`, `get_team`, `retry_role` e `answer_question` de [Equipes](#equipes).
 
 | Etapa | O que acontece | Próxima ação no painel |
 |---|---|---|
@@ -71,6 +71,48 @@ Regras que os testes cobrem:
 
 Estados da comparação: `queued`, `running`, `awaiting_choice`, `no_eligible`, `winner_chosen`, `winner_changed`, `integrated`.
 
+## Equipes
+
+Um pedido passa de agente em agente dentro de uma única tarefa. O primeiro papel é sempre o implementador (dev); depois vêm de 1 a 3 papéis de revisão (`reviewer` ou `qa`). Fica na aba "Equipes" da página Orquestração (código em `orchestration/team.rs` e `src/pages/orchestration/Teams.tsx`).
+
+1. O implementador trabalha na worktree da tarefa e entrega um commit, como em qualquer tarefa do piloto.
+2. A verificação do projeto roda no checkout limpo do SHA entregue. Se falhar, volta para correção.
+3. Com a verificação aprovada, a tarefa vai para "Revisão da equipe". Cada papel recebe o **mesmo SHA**, um depois do outro, num checkout próprio, limpo, destacado e só leitura, e dá um parecer:
+   - `approve`: o próximo papel recebe o SHA. Depois do último, a tarefa fica "Em revisão" para você.
+   - `request_changes`: a tarefa volta para correção com as observações. Com `autoHandoff` (padrão), a próxima tentativa do implementador começa sozinha, ainda limitada por `maxAttempts`. O motivo chega ao implementador em `ORQ_FEEDBACK` (ou no prompt do agente nativo).
+   - `ask_user`: a tarefa fica "Aguardando sua resposta" com um cartão de pergunta. Depois da resposta, o mesmo papel roda de novo no mesmo SHA, com a resposta.
+4. A aprovação final continua sendo a sua (`decide`), presa ao SHA testado, e é recusada se algum papel não aprovou esse mesmo SHA. Uma nova entrega invalida os pareceres do SHA anterior.
+
+| Ação | Campos | O que faz |
+|---|---|---|
+| `create_team` | `projectId`, `title`, `brief`, `roles: [{role, label, executorCommand}]`, `autoHandoff`, `start` | Cria a equipe e a tarefa compartilhada. `executorCommand` do implementador vazio usa o do projeto; `external` espera a entrega manual. Revisores precisam de comando ou `native:<serviço>:<modelo>` |
+| `get_team` | `teamId` | Tarefa, cadeia de papéis com o estado de cada um para o SHA atual, quem está com o trabalho (`holder`) e pareceres com log |
+| `retry_role` | `taskId` | Repete o primeiro papel que ainda não aprovou o SHA atual (depois de erro ou reinício) |
+| `answer_question` | `taskId`, `questionId`, `answer` | Responde o cartão de pergunta. Repetir a mesma resposta é idempotente; outra resposta é recusada |
+
+### Cartões de pergunta (ask_user)
+
+Qualquer tarefa, não só de equipe, pode parar com uma pergunta. As perguntas abertas aparecem no topo da página Orquestração e no detalhe da tarefa. O `list` devolve `questions` com as abertas.
+
+- Implementador de teste: grava em `ORQ_HANDOFF` um JSON `{"question": "...", "options": ["a", "b"]}` e sai sem commit. A resposta chega em `ORQ_ANSWERS` na mesma tentativa (a pergunta não gasta tentativa).
+- Agente nativo: termina sem editar, com as linhas `PERGUNTA: ...` e `OPCOES: a | b`. A resposta entra no prompt.
+- Papel de revisão: `{"verdict": "ask_user", "question": "...", "options": [...]}`.
+
+### Contrato dos papéis de revisão
+
+O papel roda no checkout limpo do SHA, com `ORQ_ROLE`, `ORQ_ROLE_LABEL`, `ORQ_TESTED_SHA`, `ORQ_BRIEF`, `ORQ_DIFF_FILE`, `ORQ_ANSWERS`, `ORQ_EVIDENCE_DIR` e `ORQ_VERDICT`. O parecer é o JSON gravado em `ORQ_VERDICT` (`{"verdict": "approve" | "request_changes" | "ask_user", "notes": "..."}`). Sem esse arquivo, código 0 conta como aprovação e outro código como pedido de ajustes, o que deixa qualquer comando de teste servir de QA. Se o papel alterar uma fonte versionada, o parecer é descartado como "sem parecer" e o papel pode ser repetido.
+
+Um agente nativo como revisor (`native:claude:<modelo>` ou `native:codex:<modelo>`) roda pelo supervisor da PR #5 sem permissão de edição (`edits: false`), recebe o pedido e o diff no prompt e termina com `VEREDITO: APROVAR` ou `VEREDITO: AJUSTES`. Continua valendo uma conta ativa por serviço, sem rotação.
+
+Regras que os testes cobrem:
+
+- Revisor pede ajustes, o trabalho volta sozinho ao implementador com as observações, e a nova entrega passa de novo pela verificação e por todos os papéis.
+- Pergunta do implementador e do QA: a resposta retoma o mesmo papel, na mesma tentativa ou no mesmo SHA. Responder duas vezes igual não repete nada.
+- A aprovação final é recusada enquanto um papel não aprovou o SHA.
+- Revisor que edita arquivos no checkout fica sem parecer, a worktree e o SHA do implementador não mudam, e "Repetir papel" roda de novo.
+- Reinício durante a revisão marca o papel em execução como sem parecer.
+- Implementador e revisor nativos (simulados): pergunta, resposta no prompt, revisor sem edição e em checkout próprio.
+
 ## Como reproduzir
 
 Testes de aceite (Linux/macOS, precisam de `git` e `sh`):
@@ -88,6 +130,7 @@ ABV_DATA_DIR=/tmp/abv ABV_MASTER_KEY=$(openssl rand -hex 32) ABV_WEB_PASSWORD=tr
   src-tauri/target/debug/antigravity-server --host 127.0.0.1 --port 8045 &
 ORQ_URL=http://127.0.0.1:8045 ORQ_ADMIN_KEY=troque-esta-senha scripts/orchestration-pilot-demo.sh
 ORQ_URL=http://127.0.0.1:8045 ORQ_ADMIN_KEY=troque-esta-senha scripts/compare-agents-demo.sh
+ORQ_URL=http://127.0.0.1:8045 ORQ_ADMIN_KEY=troque-esta-senha scripts/team-demo.sh
 ```
 
 O build precisa de uma pasta `dist/` (rode `npm run build` antes ou crie a pasta vazia). Para ver o painel, rode `npm run dev` e abra `http://localhost:1420/orchestration`.
@@ -120,4 +163,5 @@ O build precisa de uma pasta `dist/` (rode `npm run build` antes ou crie a pasta
 3. Rodar `scripts/orchestration-pilot-demo.sh` em Windows e com um repositório real do usuário, com um comando de verificação de verdade.
 4. Implementar o estado `quota` e as métricas do §9.
 5. Comparar agentes com executores reais: cada agente da comparação recebe um perfil do supervisor nativo (PR #5) em vez de um comando de teste. Sem rotação de assinaturas para contornar limites.
-6. Depois da comparação: "Equipes" com papéis (implementador, revisor) sobre o mesmo contrato de entrega e verificação.
+6. ~~"Equipes" com papéis~~ feito (implementador → revisor/QA, cartões de pergunta). Falta validar com os CLIs reais no Windows, principalmente o Codex em modo só leitura como revisor.
+7. Levar os cartões de pergunta para a Central, para responder sem abrir a Orquestração.

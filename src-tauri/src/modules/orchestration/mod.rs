@@ -17,6 +17,7 @@ mod compare;
 pub mod git;
 pub mod model;
 pub mod native;
+mod team;
 
 use model::*;
 use serde_json::{json, Value};
@@ -133,6 +134,7 @@ impl Orchestrator {
     /// No executor or verification survives a restart: mark those links as uncertain instead
     /// of guessing (plan §8 "Reinício").
     fn reconcile(state: &mut State) {
+        team::reconcile_runs(state);
         let ids: Vec<usize> = (0..state.tasks.len())
             .filter(|&i| {
                 let t = &state.tasks[i];
@@ -244,6 +246,10 @@ impl Orchestrator {
             "start_comparison" => self.start_comparison(&payload),
             "get_comparison" => self.get_comparison(req(&payload, "comparisonId")?),
             "pick_winner" => self.pick_winner(&payload),
+            "create_team" => self.create_team(&payload),
+            "get_team" => self.get_team(req(&payload, "teamId")?),
+            "retry_role" => self.retry_role(&payload),
+            "answer_question" => self.answer_question(&payload),
             other => Err(format!("Ação desconhecida: {other}")),
         }
     }
@@ -251,12 +257,13 @@ impl Orchestrator {
     // ----- queries -------------------------------------------------------------------------
 
     fn list(&self) -> Result<Value, String> {
-        let (projects, tasks, comparisons) = {
+        let (projects, tasks, comparisons, teams) = {
             let state = self.lock_state();
             (
                 state.projects.clone(),
                 state.tasks.clone(),
                 state.comparisons.clone(),
+                state.teams.clone(),
             )
         };
         let views: Vec<Value> = tasks.iter().map(task_view).collect();
@@ -264,7 +271,17 @@ impl Orchestrator {
             .iter()
             .map(|c| compare::comparison_summary(c, &tasks))
             .collect();
-        Ok(json!({ "projects": projects, "tasks": views, "comparisons": comparisons }))
+        let teams: Vec<Value> = teams
+            .iter()
+            .map(|t| team::team_summary(t, &tasks))
+            .collect();
+        Ok(json!({
+            "projects": projects,
+            "tasks": views,
+            "comparisons": comparisons,
+            "teams": teams,
+            "questions": team::open_questions(&tasks),
+        }))
     }
 
     fn get_task(&self, id: &str) -> Result<Value, String> {
@@ -427,6 +444,8 @@ impl Orchestrator {
             updated_at: now(),
             comparison_id: candidate.map(|(c, _, _)| c.to_string()),
             candidate_label: candidate.map(|(_, l, _)| l.to_string()).unwrap_or_default(),
+            team_id: None,
+            questions: vec![],
         };
         task.waiting_reason = waiting_reason(&task);
         let seq = state.next_seq.max(1);
@@ -522,6 +541,11 @@ impl Orchestrator {
             .ok_or("Campo obrigatório ausente: attempt")? as u32;
         let actor = str_arg(p, "actor").unwrap_or("operador").to_string();
         let _ops = self.lock_ops();
+        self.retry_locked(id, seen, &actor)
+    }
+
+    /// Body of `retry`; the caller holds `ops` (also used by the team hand-off).
+    fn retry_locked(self: &Arc<Self>, id: &str, seen: u32, actor: &str) -> Result<Value, String> {
         let (view, attempt, project) = {
             let mut state = self.lock_state();
             let idx = Self::task_idx(&state, id)?;
@@ -544,7 +568,7 @@ impl Orchestrator {
                 idx,
                 Stage::Running,
                 &format!("Nova tentativa {attempt} identificada"),
-                &actor,
+                actor,
                 None,
             );
             self.persist(&state)?;
@@ -582,7 +606,7 @@ impl Orchestrator {
         executor: &str,
         project: &Project,
     ) {
-        let (worktree, brief, candidate, title, last_reason) = {
+        let (worktree, brief, candidate, title, last_reason, answers) = {
             let state = self.lock_state();
             let Ok(idx) = Self::task_idx(&state, task_id) else {
                 return;
@@ -594,7 +618,16 @@ impl Orchestrator {
                     t.brief.clone(),
                     t.candidate_label.clone(),
                     t.title.clone(),
-                    t.last_reason.clone(),
+                    // Why the previous attempt was not accepted (the retry itself overwrote
+                    // last_reason): the latest move into correction.
+                    state
+                        .events
+                        .iter()
+                        .rev()
+                        .find(|e| e.task_id == task_id && e.to == Stage::Fixing)
+                        .map(|e| e.reason.clone())
+                        .unwrap_or_default(),
+                    team::answers_text(t),
                 ),
                 None => return,
             }
@@ -611,7 +644,7 @@ impl Orchestrator {
                 native::run(
                     &spec,
                     Path::new(&worktree.path),
-                    native::prompt(&title, &brief, attempt, &last_reason),
+                    native::prompt(&title, &brief, attempt, &last_reason, &answers),
                     &message,
                     &log,
                     Duration::from_secs(project.executor_timeout_secs),
@@ -646,6 +679,15 @@ impl Orchestrator {
             ("ORQ_BASE_SHA", worktree.base_sha.clone()),
             ("ORQ_HANDOFF", handoff.to_string_lossy().into_owned()),
             ("ORQ_CANDIDATE", candidate),
+            (
+                "ORQ_FEEDBACK",
+                if attempt > 1 {
+                    last_reason
+                } else {
+                    String::new()
+                },
+            ),
+            ("ORQ_ANSWERS", answers),
         ];
         let run = git::run_shell(
             command,
@@ -701,6 +743,25 @@ impl Orchestrator {
                 return;
             }
         }
+        if outcome.is_ok() {
+            if let Some((question, options)) = team::question_from(handoff) {
+                let mut state = self.lock_state();
+                if let Ok(idx) = Self::task_idx(&state, task_id) {
+                    Self::ask_user(
+                        &mut state,
+                        idx,
+                        0,
+                        None,
+                        attempt,
+                        question,
+                        options,
+                        Stage::Running,
+                    );
+                    let _ = self.persist(&state);
+                }
+                return;
+            }
+        }
         let result =
             outcome.and_then(|_| self.record_delivery_locked(task_id, attempt, handoff, actor));
         if let Err(reason) = result {
@@ -732,7 +793,11 @@ impl Orchestrator {
             let t = &state.tasks[idx];
             let allowed = match t.stage {
                 Stage::Running => t.executor == "external",
-                Stage::Fixing | Stage::InReview | Stage::Ready | Stage::Uncertain => true,
+                Stage::Fixing
+                | Stage::InReview
+                | Stage::Ready
+                | Stage::Uncertain
+                | Stage::TeamReview => true,
                 _ => false,
             };
             if !allowed {
@@ -840,6 +905,7 @@ impl Orchestrator {
             let mut state = self.lock_state();
             let idx = Self::task_idx(&state, task_id)?;
             state.tasks[idx].deliveries.push(delivery);
+            team::supersede_runs(&mut state, task_id);
             Self::transition(
                 &mut state,
                 idx,
@@ -961,7 +1027,33 @@ impl Orchestrator {
             } else {
                 to
             };
-            Self::transition(&mut state, idx, to, &reason, "supervisor", None);
+            let team = state.tasks[idx].team_id.clone();
+            match (to, team) {
+                // A team task hands the verified SHA to its reviewer roles before the user.
+                (Stage::InReview, Some(team_id)) => {
+                    let reason = format!("{reason}; entregue à equipe para revisão");
+                    Self::transition(
+                        &mut state,
+                        idx,
+                        Stage::TeamReview,
+                        &reason,
+                        "supervisor",
+                        None,
+                    );
+                    let _ = self.persist(&state);
+                    drop(state);
+                    self.start_role_locked(&team_id, 1, sha);
+                    return;
+                }
+                (Stage::Fixing, Some(team_id)) => {
+                    Self::transition(&mut state, idx, to, &reason, "supervisor", None);
+                    let _ = self.persist(&state);
+                    drop(state);
+                    self.auto_handoff_locked(&team_id, task_id);
+                    return;
+                }
+                _ => Self::transition(&mut state, idx, to, &reason, "supervisor", None),
+            }
         }
         let _ = self.persist(&state);
     }
@@ -1022,6 +1114,9 @@ impl Orchestrator {
             && (check.status != CheckStatus::Passed || check.tested_sha != sha)
         {
             return Err("A aprovação exige verificação aprovada do mesmo SHA".into());
+        }
+        if choice == Choice::Approve {
+            team::check_team_approved(&self.lock_state(), &task, &sha)?;
         }
         if branch_head.as_deref() != Some(sha.as_str()) {
             return Err(format!(
@@ -1272,6 +1367,11 @@ fn waiting_reason(task: &Task) -> String {
         }
         Stage::Blocked => format!("Bloqueada: {}", task.last_reason),
         Stage::Discarded => task.last_reason.clone(),
+        Stage::TeamReview => format!("Equipe revisando o SHA {sha}"),
+        Stage::WaitingUser => match task.open_question() {
+            Some(q) => format!("{} pergunta: {}", q.asked_by, q.question),
+            None => "Aguardando sua resposta".into(),
+        },
     }
 }
 
@@ -1303,6 +1403,17 @@ fn next_actions(task: &Task) -> Vec<Value> {
                 json!({"action": "retry", "attempt": task.attempt, "label": "Nova tentativa"}),
             );
             out.push(json!({"action": "deliver", "label": "Registrar entrega"}));
+        }
+        Stage::WaitingUser => {
+            if let Some(q) = task.open_question() {
+                out.push(
+                    json!({"action": "answer_question", "questionId": q.id, "label": "Responder"}),
+                );
+            }
+        }
+        Stage::TeamReview => {
+            out.push(json!({"action": "retry_role", "label": "Repetir papel"}));
+            out.push(json!({"action": "deliver", "label": "Registrar nova entrega"}));
         }
         Stage::Ready => {
             out.push(json!({"action": "integrate", "sha": approved_sha(task), "label": "Confirmar integração"}));

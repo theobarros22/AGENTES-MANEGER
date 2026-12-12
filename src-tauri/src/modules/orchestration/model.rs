@@ -44,6 +44,10 @@ pub enum Stage {
     Blocked,
     /// Candidate of a comparison that lost to the chosen winner. Terminal.
     Discarded,
+    /// Team task: the verified SHA is with the reviewer/QA agents, one role after the other.
+    TeamReview,
+    /// An agent asked the user a question and waits for the answer (ask_user card).
+    WaitingUser,
 }
 
 impl Stage {
@@ -59,6 +63,8 @@ impl Stage {
             Stage::Uncertain => "Vínculo a reconciliar",
             Stage::Blocked => "Bloqueada",
             Stage::Discarded => "Descartada",
+            Stage::TeamReview => "Revisão da equipe",
+            Stage::WaitingUser => "Aguardando sua resposta",
         }
     }
 }
@@ -166,9 +172,18 @@ pub struct Task {
     /// Name of the candidate agent inside its comparison (e.g. "Agente A").
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub candidate_label: String,
+    /// Set when the task is the shared work item of a team ("Equipes").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<String>,
+    /// ask_user cards raised by the agents of this task, answered or not.
+    #[serde(default)]
+    pub questions: Vec<Question>,
 }
 
 impl Task {
+    pub fn open_question(&self) -> Option<&Question> {
+        self.questions.iter().rev().find(|q| q.answer.is_none())
+    }
     pub fn current_delivery(&self) -> Option<&Delivery> {
         self.deliveries.last()
     }
@@ -206,6 +221,86 @@ pub struct Comparison {
     pub created_at: i64,
 }
 
+/// ask_user card: an agent needs a decision from the user before it can go on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    pub id: String,
+    /// Who asked: role label inside a team ("Revisor") or "Implementador".
+    pub asked_by: String,
+    /// Team role index that asked (0 = implementer).
+    pub role_index: usize,
+    /// SHA under review when a reviewer asked; None while the implementer works.
+    pub sha: Option<String>,
+    pub attempt: u32,
+    pub question: String,
+    pub options: Vec<String>,
+    /// Stage resumed after the answer (`running` or `team_review`).
+    pub resume: Stage,
+    pub asked_at: i64,
+    pub answer: Option<String>,
+    pub answered_by: Option<String>,
+    pub answered_at: Option<i64>,
+}
+
+/// One role of a team. Index 0 is always the implementer; the others review the verified SHA.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamRole {
+    /// `dev`, `reviewer` or `qa`.
+    pub role: String,
+    pub label: String,
+    /// Normalized executor: `test:<command>`, `native:<service>:<model>` or `external` (dev only).
+    pub executor: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoleRunStatus {
+    Running,
+    Approved,
+    RequestedChanges,
+    AskedUser,
+    /// The role could not give a trustworthy verdict (crash, edits, missing verdict, restart).
+    Error,
+    /// A new delivery arrived while the role was running; its verdict no longer applies.
+    Superseded,
+}
+
+/// One pass of a reviewer/QA role over one verified SHA.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleRun {
+    pub id: String,
+    pub role_index: usize,
+    pub label: String,
+    pub sha: String,
+    pub attempt: u32,
+    pub status: RoleRunStatus,
+    pub notes: String,
+    pub log_ref: String,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+/// "Equipes": one task handed from the implementer to reviewer/QA agents. Every role works on
+/// the same verified SHA; a request for changes hands the work back to the implementer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Team {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub brief: String,
+    pub task_id: String,
+    pub roles: Vec<TeamRole>,
+    pub runs: Vec<RoleRun>,
+    /// Requested changes start the implementer's next attempt without waiting for a click.
+    pub auto_handoff: bool,
+    pub created_by: String,
+    pub created_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
@@ -227,6 +322,8 @@ pub struct State {
     pub tasks: Vec<Task>,
     #[serde(default)]
     pub comparisons: Vec<Comparison>,
+    #[serde(default)]
+    pub teams: Vec<Team>,
     pub events: Vec<Event>,
     pub next_seq: u64,
     /// Idempotency key -> recorded response of the first call.

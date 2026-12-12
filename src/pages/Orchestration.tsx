@@ -5,9 +5,19 @@ import { showToast } from '../components/common/ToastContainer';
 
 import {
   ACTIVE, STAGE_STYLE, call, short,
-  type NextAction, type Project, type TaskView,
+  type NextAction, type Project, type Question, type TaskView,
 } from './orchestration/shared';
 import CompareAgents from './orchestration/CompareAgents';
+import Teams from './orchestration/Teams';
+import { PendingQuestions, QuestionCard } from './orchestration/Questions';
+
+type View = 'tasks' | 'compare' | 'teams';
+const VIEWS: View[] = ['tasks', 'compare', 'teams'];
+const VIEW_LABEL: Record<View, string> = {
+  tasks: 'orchestration.tab_tasks',
+  compare: 'orchestration.compare.tab',
+  teams: 'orchestration.teams.tab',
+};
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -25,7 +35,11 @@ function Orchestration() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TaskView | null>(null);
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<'tasks' | 'compare'>(() => (localStorage.getItem('orq_view') === 'compare' ? 'compare' : 'tasks'));
+  const [view, setView] = useState<View>(() => {
+    const saved = localStorage.getItem('orq_view') as View | null;
+    return saved && VIEWS.includes(saved) ? saved : 'tasks';
+  });
+  const [questions, setQuestions] = useState<Question[]>([]);
   const [actor, setActor] = useState(() => localStorage.getItem('orq_actor') || 'operador');
   const [projectForm, setProjectForm] = useState({
     name: '', repoPath: '', baseRef: 'HEAD', verifyCommand: '', executorCommand: '',
@@ -34,9 +48,10 @@ function Orchestration() {
 
   const refresh = useCallback(async () => {
     try {
-      const list = await call<{ projects: Project[]; tasks: TaskView[] }>({ action: 'list' });
+      const list = await call<{ projects: Project[]; tasks: TaskView[]; questions?: Question[] }>({ action: 'list' });
       setProjects(list.projects);
       setTasks(list.tasks);
+      setQuestions(list.questions || []);
       if (selectedId) {
         setDetail(await call<TaskView>({ action: 'get_task', taskId: selectedId }));
       }
@@ -85,6 +100,8 @@ function Orchestration() {
         return run({ ...base, action: 'retry', attempt: a.attempt });
       case 'pick_winner':
         return run({ ...base, action: 'pick_winner', comparisonId: a.comparisonId, sha: a.sha });
+      case 'answer_question':
+        return undefined; // answered on the question card
       default:
         return run({ ...base, action: a.action });
     }
@@ -116,7 +133,7 @@ function Orchestration() {
         </div>
 
         <div className="inline-flex p-0.5 rounded-full bg-gray-100 dark:bg-base-200 text-sm" role="tablist">
-          {(['tasks', 'compare'] as const).map(v => (
+          {VIEWS.map(v => (
             <button
               key={v}
               role="tab"
@@ -124,13 +141,22 @@ function Orchestration() {
               onClick={() => setView(v)}
               className={`px-4 py-1 rounded-full transition-colors ${view === v ? 'bg-white dark:bg-base-100 shadow-sm font-medium text-gray-900 dark:text-base-content' : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'}`}
             >
-              {t(v === 'tasks' ? 'orchestration.tab_tasks' : 'orchestration.compare.tab')}
+              {t(VIEW_LABEL[v])}
             </button>
           ))}
         </div>
 
+        {/* The Teams tab shows each card inside its team, next to the hand-off chain. */}
+        <PendingQuestions
+          questions={view === 'teams' ? [] : questions}
+          busy={busy}
+          onAnswer={(q, answer) => run({ action: 'answer_question', taskId: q.taskId, questionId: q.id, answer, actor }, t('orchestration.questions.sent'))}
+        />
+
         {view === 'compare' ? (
           <CompareAgents projects={projects} actor={actor} />
+        ) : view === 'teams' ? (
+          <Teams projects={projects} actor={actor} onChanged={refresh} />
         ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Left column: setup + queue */}
@@ -248,7 +274,7 @@ function Orchestration() {
                   )}
                   <div className="flex flex-wrap gap-2 mt-4">
                     {detail.nextActions.length === 0 && <span className="text-xs text-gray-500">{t('orchestration.no_action')}</span>}
-                    {detail.nextActions.map(a => (
+                    {detail.nextActions.filter(a => a.action !== 'answer_question').map(a => (
                       <button
                         key={`${a.action}-${a.choice || ''}`}
                         disabled={busy}
@@ -260,6 +286,11 @@ function Orchestration() {
                       </button>
                     ))}
                   </div>
+                  {detail.questions?.filter(q => !q.answer).map(q => (
+                    <div key={q.id} className="mt-3">
+                      <QuestionCard question={q} busy={busy} onAnswer={(qq, answer) => run({ action: 'answer_question', taskId: detail.id, questionId: qq.id, answer, actor }, t('orchestration.questions.sent'))} />
+                    </div>
+                  ))}
                 </div>
 
                 {delivery && (
