@@ -116,7 +116,7 @@ pub fn view(project: &Project) -> ProjectView {
             git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]),
             git(dir, &["rev-parse", "--short=10", "HEAD"]),
             git(dir, &["log", "-1", "--format=%s (%cr)"]),
-            git(dir, &["status", "--porcelain"])
+            git(dir, &["--no-optional-locks", "status", "--porcelain"])
                 .map(|s| s.lines().count())
                 .or(Some(0)),
             git(dir, &["remote", "get-url", "origin"]).map(|u| redact_remote(&u)),
