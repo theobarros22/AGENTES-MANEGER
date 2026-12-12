@@ -38,7 +38,7 @@ export function NavSettings({
     return (
         <>
             {/* 独立按钮 (≥ 480px) */}
-            <div className="hidden min-[480px]:flex items-center gap-2">
+            <div className="hidden min-[480px]:flex shrink-0 items-center gap-2">
                 {/* 迷你视图切换按钮 */}
                 <button
                     type="button"

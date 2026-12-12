@@ -2146,13 +2146,13 @@ print(response.choices[0].message.content)`;
 
                 {/* 系列分类快速切换与全部展开/折叠栏 */}
                 <div className="flex items-center gap-1.5 px-4 py-2 bg-gray-50/80 dark:bg-base-200/60 border-b border-gray-100 dark:border-base-200 text-xs flex-wrap">
-                    <span className="text-[11px] font-medium text-gray-400 dark:text-gray-500 mr-1 select-none">系列:</span>
+                    <span className="text-[11px] font-medium text-gray-400 dark:text-gray-500 mr-1 select-none">{t('proxy.supported_models.series_label', '系列:')}</span>
                     {[
-                        { id: 'all', label: '全部' },
+                        { id: 'all', label: t('proxy.supported_models.series_all', '全部') },
                         { id: 'Gemini 4', label: 'Gemini 4' },
                         { id: 'Gemini 3', label: 'Gemini 3' },
                         { id: 'Claude', label: 'Claude' },
-                        { id: 'Other', label: 'OpenAI / 其他' },
+                        { id: 'Other', label: t('proxy.supported_models.series_other', 'OpenAI / 其他') },
                     ].map(tab => (
                         <button
                             key={tab.id}
@@ -2176,7 +2176,7 @@ print(response.choices[0].message.content)`;
                                 className="text-[11px] text-gray-500 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400 flex items-center gap-1 px-2 py-0.5 rounded hover:bg-gray-200/50 dark:hover:bg-base-300/50 transition-colors select-none cursor-pointer"
                             >
                                 <Layers size={12} />
-                                <span>{allExpanded ? '全部折叠' : '全部展开'}</span>
+                                <span>{allExpanded ? t('token_stats.collapse_all', '全部折叠') : t('token_stats.expand_all', '全部展开')}</span>
                             </button>
                         </div>
                     )}
@@ -2229,7 +2229,7 @@ print(response.choices[0].message.content)`;
                                                                     toggleFamily(family.familyId);
                                                                 }}
                                                                 className="w-6 h-6 flex items-center justify-center rounded hover:bg-gray-200/70 dark:hover:bg-base-300 text-gray-400 hover:text-blue-600 transition-colors cursor-pointer"
-                                                                title={isExpanded ? '折叠档位' : `展开 ${family.variants.length} 个档位`}
+                                                                title={isExpanded ? t('proxy.supported_models.collapse_tiers', '折叠档位') : t('proxy.supported_models.expand_tiers', { count: family.variants.length, defaultValue: `展开 ${family.variants.length} 个档位` })}
                                                             >
                                                                 <ChevronRight
                                                                     size={13}
@@ -2263,9 +2263,9 @@ print(response.choices[0].message.content)`;
                                                                         toggleFamily(family.familyId);
                                                                     }}
                                                                     className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/50 shadow-2xs transition-colors cursor-pointer select-none"
-                                                                    title="点击展开/折叠各个档位"
+                                                                    title={t('proxy.supported_models.toggle_tiers', '点击展开/折叠各个档位')}
                                                                 >
-                                                                    {family.variants.length} 档位
+                                                                    {t('token_stats.variants_count', { count: family.variants.length, defaultValue: `${family.variants.length} 档位` })}
                                                                 </button>
                                                             )}
                                                         </div>

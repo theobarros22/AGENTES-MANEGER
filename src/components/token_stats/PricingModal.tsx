@@ -241,7 +241,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({
                                                 <Trash2 className="w-3.5 h-3.5" />
                                             </button>
                                         ) : (
-                                            <span className="text-[10px] text-gray-400 select-none">默认</span>
+                                            <span className="text-[10px] text-gray-400 select-none">{t('common.default', '默认')}</span>
                                         )}
                                     </div>
                                 </div>

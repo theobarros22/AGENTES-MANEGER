@@ -1252,7 +1252,7 @@ export const ProxyMonitor: React.FC<ProxyMonitorProps> = ({ className }) => {
                                         ? 'bg-emerald-600 hover:bg-emerald-700'
                                         : 'bg-blue-600 hover:bg-blue-700'
                                 }`}
-                                title="保存全部日志与思考块配置"
+                                title={t('monitor.settings.save_all_title', '保存全部日志与思考块配置')}
                             >
                                 <Check size={13} />
                                 <span>{saveSuccess ? t('common.saved', { defaultValue: '已生效' }) : (isSavingConfig ? t('common.saving', { defaultValue: '保存中...' }) : t('common.save', { defaultValue: '全部保存并热生效' }))}</span>

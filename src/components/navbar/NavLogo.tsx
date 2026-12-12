@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import LogoIcon from '../../../src-tauri/icons/icon.png';
+import LogoIcon from '../../assets/logo-64.png';
 
 export function NavLogo() {
     const { t } = useTranslation();

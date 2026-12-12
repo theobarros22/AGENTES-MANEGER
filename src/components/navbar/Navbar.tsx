@@ -104,7 +104,7 @@ function Navbar() {
                     </div>
 
                     {/* 导航菜单 - 自己处理响应式 */}
-                    <div className="flex-1 flex justify-center">
+                    <div className="flex-1 min-w-0 flex justify-center">
                         <NavMenu navItems={navItems} />
                     </div>
 

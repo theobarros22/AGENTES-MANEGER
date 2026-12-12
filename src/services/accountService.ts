@@ -1,4 +1,5 @@
 import i18n from '../i18n';
+import { isTauri } from '../utils/env';
 import { Account, ActiveClientsStatus, DeviceProfile, DeviceProfileVersion, QuotaData, ImportAccountEntry, BatchImportResult, ModelPriorities, ModelAccessRule } from '../types/account';
 export type { ImportAccountEntry, BatchImportResult };
 import { request as invoke } from '../utils/request';
@@ -58,6 +59,10 @@ export async function getCurrentAccount(): Promise<Account | null> {
 }
 
 export async function getActiveClientsStatus(): Promise<ActiveClientsStatus> {
+    // Detecting local IDE/CLI clients needs the desktop runtime; the Web/headless
+    // API has no equivalent route, so skip the call instead of logging an error
+    // on every account refresh.
+    if (!isTauri()) return {};
     const res = await invoke<ActiveClientsStatus>('get_active_clients_status');
     return res || {};
 }
