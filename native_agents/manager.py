@@ -432,7 +432,18 @@ def own_child_tree(child):
         process = kernel.OpenProcess(0x0101, False, child.pid)
         try:
             if not handle or not process or not kernel.AssignProcessToJobObject(handle, process):
-                raise ctypes.WinError(ctypes.get_last_error())
+                error = ctypes.get_last_error()
+                try:
+                    child.wait(timeout=.5)
+                except subprocess.TimeoutExpired:
+                    pass
+                if child.poll() is not None:
+                    # A client that already exited cannot join the job (ACCESS_DENIED): there is
+                    # no process tree left to own, and its output is still in the pipes.
+                    if handle:
+                        kernel.CloseHandle(handle)
+                    return
+                raise ctypes.WinError(error)
             class BasicLimits(ctypes.Structure):
                 _fields_ = [('per_process', ctypes.c_longlong), ('per_job', ctypes.c_longlong),
                     ('flags', wintypes.DWORD), ('minimum_working_set', ctypes.c_size_t),
