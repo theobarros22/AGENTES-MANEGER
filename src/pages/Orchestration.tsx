@@ -1,92 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GitBranch, GitCommit, Play, RefreshCw, CheckCircle2, XCircle, Clock, FolderGit2, Plus } from 'lucide-react';
-import { request as invoke } from '../utils/request';
 import { showToast } from '../components/common/ToastContainer';
 
-type Stage =
-  | 'queued' | 'running' | 'verifying' | 'in_review' | 'fixing'
-  | 'ready' | 'integrated' | 'uncertain' | 'blocked';
-
-interface Project {
-  id: string;
-  name: string;
-  repoRoot: string;
-  baseRef: string;
-  verifyCommand: string;
-  executorCommand: string;
-}
-
-interface Check {
-  testedSha: string;
-  status: 'running' | 'passed' | 'failed' | 'timeout' | 'error';
-  exitCode: number | null;
-  timedOut: boolean;
-  durationMs: number;
-  integrity: string;
-  logRef: string;
-}
-
-interface Delivery {
-  id: string;
-  attempt: number;
-  baseSha: string;
-  headSha: string;
-  summary: string;
-  claimedStatus: string | null;
-  changedFiles: string[];
-  diffStat: string;
-  pending: string[];
-  check: Check | null;
-}
-
-interface NextAction {
-  action: 'start' | 'deliver' | 'retry' | 'decide' | 'integrate';
-  label: string;
-  choice?: 'approve' | 'request_changes';
-  sha?: string | null;
-  attempt?: number;
-}
-
-interface TaskView {
-  id: string;
-  projectId: string;
-  title: string;
-  stage: Stage;
-  stageLabel: string;
-  attempt: number;
-  executor: string;
-  worktree: { path: string; branch: string; baseSha: string } | null;
-  waitingReason: string;
-  lastReason: string;
-  nextActions: NextAction[];
-  approvedSha: string | null;
-  currentDelivery: Delivery | null;
-  decisions: { id: string; sha: string; actor: string; choice: string; at: number }[];
-  // get_task only
-  diff?: string;
-  checkLogTail?: string;
-  executorLogTail?: string;
-  branchHead?: string | null;
-  worktreeDirty?: boolean;
-  events?: { seq: number; from: Stage | null; to: Stage; reason: string; actor: string; at: number }[];
-}
-
-const STAGE_STYLE: Record<Stage, string> = {
-  queued: 'bg-gray-100 text-gray-700 dark:bg-base-300 dark:text-gray-300',
-  running: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
-  verifying: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300',
-  in_review: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
-  fixing: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300',
-  ready: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
-  integrated: 'bg-green-600 text-white',
-  uncertain: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300',
-  blocked: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
-};
-
-const ACTIVE: Stage[] = ['running', 'verifying'];
-const short = (sha?: string | null) => (sha ? sha.slice(0, 10) : '—');
-const call = <T,>(payload: Record<string, unknown>) => invoke<T>('orchestration_command', { payload });
+import {
+  ACTIVE, STAGE_STYLE, call, short,
+  type NextAction, type Project, type TaskView,
+} from './orchestration/shared';
+import CompareAgents from './orchestration/CompareAgents';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -104,6 +25,7 @@ function Orchestration() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TaskView | null>(null);
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<'tasks' | 'compare'>(() => (localStorage.getItem('orq_view') === 'compare' ? 'compare' : 'tasks'));
   const [actor, setActor] = useState(() => localStorage.getItem('orq_actor') || 'operador');
   const [projectForm, setProjectForm] = useState({
     name: '', repoPath: '', baseRef: 'HEAD', verifyCommand: '', executorCommand: '',
@@ -133,6 +55,7 @@ function Orchestration() {
   }, [anyActive, refresh]);
 
   useEffect(() => { localStorage.setItem('orq_actor', actor); }, [actor]);
+  useEffect(() => { localStorage.setItem('orq_view', view); }, [view]);
   useEffect(() => {
     if (!taskForm.projectId && projects[0]) setTaskForm(f => ({ ...f, projectId: projects[0].id }));
   }, [projects, taskForm.projectId]);
@@ -160,6 +83,8 @@ function Orchestration() {
         return run({ ...base, action: 'integrate', sha: a.sha });
       case 'retry':
         return run({ ...base, action: 'retry', attempt: a.attempt });
+      case 'pick_winner':
+        return run({ ...base, action: 'pick_winner', comparisonId: a.comparisonId, sha: a.sha });
       default:
         return run({ ...base, action: a.action });
     }
@@ -190,6 +115,23 @@ function Orchestration() {
           </div>
         </div>
 
+        <div className="inline-flex p-0.5 rounded-full bg-gray-100 dark:bg-base-200 text-sm" role="tablist">
+          {(['tasks', 'compare'] as const).map(v => (
+            <button
+              key={v}
+              role="tab"
+              aria-selected={view === v}
+              onClick={() => setView(v)}
+              className={`px-4 py-1 rounded-full transition-colors ${view === v ? 'bg-white dark:bg-base-100 shadow-sm font-medium text-gray-900 dark:text-base-content' : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'}`}
+            >
+              {t(v === 'tasks' ? 'orchestration.tab_tasks' : 'orchestration.compare.tab')}
+            </button>
+          ))}
+        </div>
+
+        {view === 'compare' ? (
+          <CompareAgents projects={projects} actor={actor} />
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Left column: setup + queue */}
           <div className="space-y-4">
@@ -383,6 +325,7 @@ function Orchestration() {
             )}
           </div>
         </div>
+        )}
       </div>
     </div>
   );
