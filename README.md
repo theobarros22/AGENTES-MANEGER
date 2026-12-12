@@ -55,6 +55,8 @@ A seção Agentes não troca a autenticação de aplicativos já abertos. O logi
 
 By leveraging this app, you can transform common Web Sessions (Google/Anthropic) into standardized API interfaces, completely eliminating the protocol gap between different providers.
 
+> **AGENTES-MANEGER (fork):** veja o [Plano de ação](docs/PLANO_DE_ACAO.md) (em português) para o estado atual do fork, tarefas priorizadas e como contribuir.
+
 See [Gateway log privacy and retention](docs/log-privacy.md) for the configuration contract and data inventory.
 
 ## 📦 Editions & Quick Download
