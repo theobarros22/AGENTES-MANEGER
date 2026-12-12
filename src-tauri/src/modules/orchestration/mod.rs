@@ -13,6 +13,7 @@
 //! Locking: `ops` serializes every mutation (commands and background completions) and may be
 //! held across bounded Git I/O. `state` guards the in-memory records only; it is taken after
 //! `ops`, never the other way round, and never held while running Git or user commands.
+mod compare;
 pub mod git;
 pub mod model;
 
@@ -238,6 +239,10 @@ impl Orchestrator {
             "retry" => self.retry(&payload),
             "decide" => self.decide(&payload),
             "integrate" => self.integrate(&payload),
+            "create_comparison" => self.create_comparison(&payload),
+            "start_comparison" => self.start_comparison(&payload),
+            "get_comparison" => self.get_comparison(req(&payload, "comparisonId")?),
+            "pick_winner" => self.pick_winner(&payload),
             other => Err(format!("Ação desconhecida: {other}")),
         }
     }
@@ -245,12 +250,20 @@ impl Orchestrator {
     // ----- queries -------------------------------------------------------------------------
 
     fn list(&self) -> Result<Value, String> {
-        let (projects, tasks) = {
+        let (projects, tasks, comparisons) = {
             let state = self.lock_state();
-            (state.projects.clone(), state.tasks.clone())
+            (
+                state.projects.clone(),
+                state.tasks.clone(),
+                state.comparisons.clone(),
+            )
         };
         let views: Vec<Value> = tasks.iter().map(task_view).collect();
-        Ok(json!({ "projects": projects, "tasks": views }))
+        let comparisons: Vec<Value> = comparisons
+            .iter()
+            .map(|c| compare::comparison_summary(c, &tasks))
+            .collect();
+        Ok(json!({ "projects": projects, "tasks": views, "comparisons": comparisons }))
     }
 
     fn get_task(&self, id: &str) -> Result<Value, String> {
@@ -339,23 +352,50 @@ impl Orchestrator {
     fn create_task(&self, p: &Value) -> Result<Value, String> {
         let project_id = req(p, "projectId")?;
         let title = req(p, "title")?.to_string();
+        let actor = str_arg(p, "actor").unwrap_or("operador");
         let _ops = self.lock_ops();
         let mut state = self.lock_state();
+        let task = Self::insert_task(
+            &mut state,
+            project_id,
+            title,
+            str_arg(p, "brief").unwrap_or("").to_string(),
+            actor,
+            None,
+        )?;
+        self.persist(&state)?;
+        Ok(task_view(&task))
+    }
+
+    /// Creates a queued task. `candidate` = (comparison id, label, executor command override).
+    fn insert_task(
+        state: &mut State,
+        project_id: &str,
+        title: String,
+        brief: String,
+        actor: &str,
+        candidate: Option<(&str, &str, &str)>,
+    ) -> Result<Task, String> {
         let project = state
             .projects
             .iter()
             .find(|x| x.id == project_id)
             .ok_or("Projeto não encontrado")?;
-        let executor = if project.executor_command.is_empty() {
+        let command = candidate
+            .map(|(_, _, cmd)| cmd.trim())
+            .filter(|c| !c.is_empty())
+            .unwrap_or(project.executor_command.as_str());
+        // A candidate may opt out of the project executor with the literal "external".
+        let executor = if command.is_empty() || command == "external" {
             "external".to_string()
         } else {
-            format!("test:{}", project.executor_command)
+            format!("test:{command}")
         };
         let mut task = Task {
             id: new_id("tsk"),
             project_id: project_id.to_string(),
             title,
-            brief: str_arg(p, "brief").unwrap_or("").to_string(),
+            brief,
             stage: Stage::Queued,
             attempt: 0,
             executor,
@@ -366,6 +406,8 @@ impl Orchestrator {
             last_reason: "Tarefa criada".into(),
             created_at: now(),
             updated_at: now(),
+            comparison_id: candidate.map(|(c, _, _)| c.to_string()),
+            candidate_label: candidate.map(|(_, l, _)| l.to_string()).unwrap_or_default(),
         };
         task.waiting_reason = waiting_reason(&task);
         let seq = state.next_seq.max(1);
@@ -376,13 +418,12 @@ impl Orchestrator {
             from: None,
             to: Stage::Queued,
             reason: "Tarefa criada".into(),
-            actor: str_arg(p, "actor").unwrap_or("operador").into(),
+            actor: actor.into(),
             idempotency_key: None,
             at: now(),
         });
         state.tasks.push(task.clone());
-        self.persist(&state)?;
-        Ok(task_view(&task))
+        Ok(task)
     }
 
     /// Fila → Em execução. Creates the worktree and branch from the verified base SHA.
@@ -494,25 +535,40 @@ impl Orchestrator {
         Ok(view)
     }
 
+    /// Runs the task's own executor (`test:<command>`); candidates of a comparison may each
+    /// carry a different command. `external` waits for `deliver`.
     fn spawn_executor(self: &Arc<Self>, task_id: &str, attempt: u32, project: &Project) {
-        if project.executor_command.is_empty() {
-            return; // External executor: waits for `deliver`.
-        }
+        let command = {
+            let state = self.lock_state();
+            let Ok(idx) = Self::task_idx(&state, task_id) else {
+                return;
+            };
+            match state.tasks[idx].executor.strip_prefix("test:") {
+                Some(cmd) => cmd.to_string(),
+                None => return,
+            }
+        };
         let this = self.clone();
         let task_id = task_id.to_string();
         let project = project.clone();
-        std::thread::spawn(move || this.run_executor(&task_id, attempt, &project));
+        std::thread::spawn(move || this.run_executor(&task_id, attempt, &command, &project));
     }
 
-    fn run_executor(self: &Arc<Self>, task_id: &str, attempt: u32, project: &Project) {
-        let (worktree, brief) = {
+    fn run_executor(
+        self: &Arc<Self>,
+        task_id: &str,
+        attempt: u32,
+        command: &str,
+        project: &Project,
+    ) {
+        let (worktree, brief, candidate) = {
             let state = self.lock_state();
             let Ok(idx) = Self::task_idx(&state, task_id) else {
                 return;
             };
             let t = &state.tasks[idx];
             match &t.worktree {
-                Some(w) => (w.clone(), t.brief.clone()),
+                Some(w) => (w.clone(), t.brief.clone(), t.candidate_label.clone()),
                 None => return,
             }
         };
@@ -527,9 +583,10 @@ impl Orchestrator {
             ("ORQ_BRIEF", brief),
             ("ORQ_BASE_SHA", worktree.base_sha.clone()),
             ("ORQ_HANDOFF", handoff.to_string_lossy().into_owned()),
+            ("ORQ_CANDIDATE", candidate),
         ];
         let run = git::run_shell(
-            &project.executor_command,
+            command,
             Path::new(&worktree.path),
             &envs,
             &log,
@@ -552,6 +609,16 @@ impl Orchestrator {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or(Value::Null);
+        // A candidate discarded (or re-attempted) while its executor ran must not move again.
+        {
+            let state = self.lock_state();
+            let current = Self::task_idx(&state, task_id)
+                .map(|i| (state.tasks[i].stage, state.tasks[i].attempt))
+                .ok();
+            if current != Some((Stage::Running, attempt)) {
+                return;
+            }
+        }
         let result = outcome.and_then(|_| {
             self.record_delivery_locked(task_id, attempt, &handoff, "executor de teste")
         });
@@ -865,6 +932,11 @@ impl Orchestrator {
             ));
         }
         let check = delivery.check.as_ref().ok_or("Entrega sem verificação")?;
+        if choice == Choice::Approve && task.comparison_id.is_some() {
+            return Err(
+                "Esta tarefa é candidata de uma comparação; aprove escolhendo o vencedor".into(),
+            );
+        }
         if choice == Choice::Approve
             && (check.status != CheckStatus::Passed || check.tested_sha != sha)
         {
@@ -1113,6 +1185,7 @@ fn waiting_reason(task: &Task) -> String {
             "Vínculo incerto após reinício: autorize nova tentativa ou registre a entrega".into()
         }
         Stage::Blocked => format!("Bloqueada: {}", task.last_reason),
+        Stage::Discarded => task.last_reason.clone(),
     }
 }
 
@@ -1131,8 +1204,10 @@ fn next_actions(task: &Task) -> Vec<Value> {
             out.push(json!({"action": "deliver", "label": "Registrar entrega"}))
         }
         Stage::InReview => {
-            if passed {
-                out.push(json!({"action": "decide", "choice": "approve", "sha": sha, "label": "Aprovar SHA"}));
+            match (&task.comparison_id, passed) {
+                (Some(cmp), true) => out.push(json!({"action": "pick_winner", "comparisonId": cmp, "sha": sha, "label": "Escolher como vencedor"})),
+                (None, true) => out.push(json!({"action": "decide", "choice": "approve", "sha": sha, "label": "Aprovar SHA"})),
+                _ => {}
             }
             out.push(json!({"action": "decide", "choice": "request_changes", "sha": sha, "label": "Pedir ajustes"}));
             out.push(json!({"action": "deliver", "label": "Registrar nova entrega"}));
