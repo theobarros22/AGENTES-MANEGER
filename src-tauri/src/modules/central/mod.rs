@@ -184,9 +184,25 @@ pub async fn execute(payload: Value, gateway: Gateway) -> Result<Value, String> 
             store::save_state(&dir, &state)?;
             Ok(json!({ "ok": true }))
         }
+        "projects_discover" => {
+            let hits = tokio::task::spawn_blocking(projects::discover)
+                .await
+                .map_err(|e| e.to_string())??;
+            Ok(json!({ "hits": hits }))
+        }
+        "drives_list" => Ok(json!({ "drives": projects::drives() })),
+        "fs_list" => {
+            let path = required(&payload, "path")?.to_string();
+            let (path, parent, entries) =
+                tokio::task::spawn_blocking(move || projects::list_dir(&path))
+                    .await
+                    .map_err(|e| e.to_string())??;
+            Ok(json!({ "path": path, "parent": parent, "entries": entries }))
+        }
         "projects_scan" => {
             let root = required(&payload, "root")?.to_string();
-            let hits = tokio::task::spawn_blocking(move || projects::scan(&root))
+            let depth = payload.get("depth").and_then(Value::as_u64).unwrap_or(2) as usize;
+            let hits = tokio::task::spawn_blocking(move || projects::scan_depth(&root, depth))
                 .await
                 .map_err(|e| e.to_string())??;
             Ok(json!({ "hits": hits }))

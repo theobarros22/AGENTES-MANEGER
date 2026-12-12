@@ -13,3 +13,45 @@ export function titleFrom(text: string): string {
     const line = text.split('\n').find(l => l.trim())?.trim() ?? '';
     return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }
+
+export type Provider = 'claude' | 'codex';
+export type Mode = 'single' | 'compare' | 'team';
+
+export interface AgentSlot {
+    provider: Provider;
+    model: string;
+    /** Só na equipe: papel de revisão. */
+    role?: 'reviewer' | 'qa';
+}
+
+export const LETTERS = ['A', 'B', 'C', 'D'];
+
+export const nativeCommand = (s: AgentSlot) => `native:${s.provider}:${s.model.trim()}`;
+
+/** Monta o pedido para a orquestração conforme o modo (testado em __tests__/agentTask.test.ts). */
+export function buildRequest(mode: Mode, projectId: string, brief: string, slots: AgentSlot[]): Record<string, unknown> {
+    const base = { projectId, title: titleFrom(brief), brief: brief.trim(), actor: 'central' };
+    if (mode === 'compare') {
+        return {
+            ...base,
+            action: 'create_comparison',
+            start: true,
+            candidates: slots.map((s, i) => ({ label: `${LETTERS[i]} · ${s.provider}/${s.model.trim()}`, executorCommand: nativeCommand(s) })),
+        };
+    }
+    if (mode === 'team') {
+        return {
+            ...base,
+            action: 'create_team',
+            start: true,
+            autoHandoff: true,
+            roles: slots.map((s, i) => ({
+                role: i === 0 ? 'dev' : s.role ?? 'reviewer',
+                label: i === 0 ? `Dev · ${s.provider}` : `${s.role === 'qa' ? 'QA' : 'Revisor'} · ${s.provider}`,
+                executorCommand: nativeCommand(s),
+            })),
+        };
+    }
+    return { ...base, action: 'create_task', executorCommand: nativeCommand(slots[0]) };
+}
+

@@ -937,6 +937,19 @@ mod unit {
     }
 
     #[test]
+    fn multi_line_agent_messages_keep_their_verdict_and_question() {
+        let out = "[status] Conta: A | modelo: sonnet\n[output] Tudo certo.\nPERGUNTA: Publicar?\nOPCOES: sim | nao\n[status] fim";
+        let said = super::native::summary(out);
+        assert_eq!(said, "Tudo certo.\nPERGUNTA: Publicar?\nOPCOES: sim | nao");
+        assert!(matches!(verdict_from_text(&said), Verdict::Ask(_, _)));
+        let out = "[output] Revisei o diff.\nVEREDITO: APROVAR";
+        assert!(matches!(
+            verdict_from_text(&super::native::summary(out)),
+            Verdict::Approve(_)
+        ));
+    }
+
+    #[test]
     fn question_from_handoff() {
         let (q, o) =
             question_from(&json!({"question": "Usar tema escuro?", "options": ["Sim", "Não"]}))

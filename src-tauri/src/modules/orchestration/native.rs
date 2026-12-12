@@ -309,8 +309,78 @@ pub fn parse_question(said: &str) -> Option<(String, Vec<String>)> {
     question.filter(|q| !q.is_empty()).map(|q| (q, options))
 }
 
+/// O supervisor nativo roda uma execução por vez. Tarefas deste app esperam a vez aqui
+/// (Comparar e Equipes iniciam vários agentes juntos) em vez de falhar como "ocupado".
+static NATIVE_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[allow(clippy::too_many_arguments)]
 fn run_job(
+    bridge: &Bridge,
+    poll: Duration,
+    spec: &Spec,
+    worktree: &Path,
+    prompt: String,
+    edits: bool,
+    log: &Path,
+    timeout: Duration,
+    resume: &Resume,
+) -> Result<(String, String), RunError> {
+    let deadline = Instant::now() + timeout;
+    let _ = std::fs::write(
+        log,
+        format!(
+            "agente nativo {}/{} · aguardando a vez (um agente nativo por vez)\n",
+            spec.provider, spec.model
+        ),
+    );
+    let _turn = loop {
+        match NATIVE_TURN.try_lock() {
+            Ok(guard) => break guard,
+            Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err(RunError::Failed(format!(
+                        "Agente nativo esperou {}s pela vez sem começar",
+                        timeout.as_secs()
+                    )));
+                }
+                std::thread::sleep(poll);
+            }
+        }
+    };
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match run_job_once(
+            bridge,
+            poll,
+            spec,
+            worktree,
+            prompt.clone(),
+            edits,
+            log,
+            remaining,
+            resume,
+        ) {
+            // Uma execução de fora deste app (página Agentes) ocupa o supervisor: espera e tenta de novo.
+            Err(RunError::Failed(e)) if e == BUSY && Instant::now() < deadline => {
+                let _ = std::fs::write(
+                    log,
+                    format!(
+                        "agente nativo {}/{} · supervisor ocupado por outra execução; aguardando\n",
+                        spec.provider, spec.model
+                    ),
+                );
+                std::thread::sleep(poll * 5);
+            }
+            other => return other,
+        }
+    }
+}
+
+const BUSY: &str = "Já existe uma tarefa nativa em execução; tente de novo depois";
+
+#[allow(clippy::too_many_arguments)]
+fn run_job_once(
     bridge: &Bridge,
     poll: Duration,
     spec: &Spec,
@@ -401,11 +471,7 @@ fn run_job(
                 spec.provider
             )))
         }
-        "busy" => {
-            return Err(RunError::Failed(
-                "Já existe uma tarefa nativa em execução; tente de novo depois".into(),
-            ))
-        }
+        "busy" => return Err(RunError::Failed(BUSY.into())),
         other => {
             return Err(RunError::Failed(format!(
                 "Agente nativo terminou com estado {other}"
@@ -417,13 +483,34 @@ fn run_job(
 
 /// Só o que o agente disse (linhas `[output]` do supervisor), sem status nem diagnóstico.
 pub fn summary(output: &str) -> String {
-    let said: Vec<&str> = output
-        .lines()
-        .filter_map(|l| l.strip_prefix("[output] "))
-        .collect();
+    // Each supervisor entry starts with "[tag] "; a message with line breaks continues on the
+    // following lines without a tag, and those lines belong to the same entry.
+    let mut said: Vec<String> = vec![];
+    let mut in_output = false;
+    for line in output.lines() {
+        if let Some(rest) = line.strip_prefix("[output] ") {
+            said.push(rest.to_string());
+            in_output = true;
+        } else if is_tagged(line) {
+            in_output = false;
+        } else if in_output {
+            if let Some(last) = said.last_mut() {
+                last.push('\n');
+                last.push_str(line);
+            }
+        }
+    }
     if said.is_empty() {
         output.trim().to_string()
     } else {
         said.join("\n")
     }
+}
+
+fn is_tagged(line: &str) -> bool {
+    line.strip_prefix('[')
+        .and_then(|r| r.split_once("] "))
+        .is_some_and(|(tag, _)| {
+            !tag.is_empty() && tag.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+        })
 }
