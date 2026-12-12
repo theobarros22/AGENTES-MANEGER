@@ -13,9 +13,12 @@ interface GroupQuotaCardProps {
     isProtected?: boolean;
     compact?: boolean;
     fullWidth?: boolean;
+    /** Rótulo e ícone próprios, para contas fora do pool (Claude Code, Codex). */
+    label?: string;
+    icon?: React.ComponentType<{ size?: number; className?: string; 'aria-hidden'?: boolean | 'true' }>;
 }
 
-export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: GroupQuotaCardProps) {
+export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth, label: labelOverride, icon }: GroupQuotaCardProps) {
     const { t } = useTranslation();
     const liveState = getLiveLimitState(liveLimit);
     const isUnavailable = liveState.isActive || summary.isWeeklyExhausted;
@@ -25,16 +28,16 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
     const fiveHourPercentage = fiveHour?.percentage ?? 0;
     const weeklyPercentage = weekly?.percentage ?? 0;
 
-    const label =
-        summary.key === 'gemini'
+    const label = labelOverride ??
+        (summary.key === 'gemini'
             ? 'Gemini'
             : summary.key === 'argon'
                 ? (fullWidth ? 'Gemini 4 Neon' : 'G4 Neon')
-                : 'Claude';
+                : 'Claude');
     const isMultiBucket = fiveHour !== undefined && weekly !== undefined;
     // 当上方已有 5H 展示完整 label 时，下方周配额条采用紧凑前缀，彻底避免横向截断
     const weeklyLabel = isMultiBucket
-        ? (summary.key === 'gemini' ? 'Gemini' : summary.key === 'claude' ? 'Claude' : label)
+        ? (labelOverride ?? (summary.key === 'gemini' ? 'Gemini' : summary.key === 'claude' ? 'Claude' : label))
         : label;
 
     const formatTooltip = (windowType: '5h' | 'weekly') => {
@@ -52,7 +55,7 @@ export function GroupQuotaCard({ summary, liveLimit, isProtected, fullWidth }: G
         return [titleLine, pctLine, timeLine].filter(Boolean).join(' | ') + models;
     };
     // Icons take the text color: the mono Gemini mark, a plain glyph for the Claude & GPT pool.
-    const Icon = summary.key === 'gemini' || summary.key === 'argon' ? Gemini : Layers;
+    const Icon = icon ?? (summary.key === 'gemini' || summary.key === 'argon' ? Gemini : Layers);
 
     const getBgColorClass = (p: number) => {
         const color = getQuotaColor(p);

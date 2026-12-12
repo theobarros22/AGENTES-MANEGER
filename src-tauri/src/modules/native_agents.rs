@@ -10,20 +10,39 @@ pub async fn execute(payload: Value) -> Result<Value, String> {
     let root = dirs::data_local_dir()
         .ok_or("Diretório local indisponível")?
         .join("AGENTES-MANEGER");
-    let python = std::env::var_os("AGENTES_PYTHON").unwrap_or_else(|| {
-        if cfg!(windows) {
-            "python.exe".into()
-        } else {
-            "python3".into()
+    if let Some(python) = std::env::var_os("AGENTES_PYTHON") {
+        return execute_at(payload, root, python).await;
+    }
+    if cfg!(windows) {
+        // python.exe is often missing from PATH (or is the Microsoft Store stub) while the
+        // `py` launcher that ships with the python.org installer is present.
+        match execute_at(payload.clone(), root.clone(), "python.exe".into()).await {
+            // Not on PATH, or the Microsoft Store alias that only prints an install hint.
+            Err(e) if e.starts_with(PYTHON_MISSING) || e.contains("Microsoft Store") => {
+                execute_with(payload, root, "py".into(), &["-3"]).await
+            }
+            other => other,
         }
-    });
-    execute_at(payload, root, python).await
+    } else {
+        execute_at(payload, root, "python3".into()).await
+    }
 }
+
+const PYTHON_MISSING: &str = "Python 3.11+ necessário";
 
 async fn execute_at(
     payload: Value,
     root: std::path::PathBuf,
     python: std::ffi::OsString,
+) -> Result<Value, String> {
+    execute_with(payload, root, python, &[]).await
+}
+
+async fn execute_with(
+    payload: Value,
+    root: std::path::PathBuf,
+    python: std::ffi::OsString,
+    python_args: &[&str],
 ) -> Result<Value, String> {
     let input = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
     if input.len() > 150_000 {
@@ -50,6 +69,7 @@ async fn execute_at(
     }
     let mut command = tokio::process::Command::new(python);
     command
+        .args(python_args)
         .arg(&script)
         .arg("--data")
         .arg(root.join("data"))
@@ -62,7 +82,7 @@ async fn execute_at(
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW; native login opens its own console.
     let mut child = command
         .spawn()
-        .map_err(|e| format!("Python 3.11+ necessário: {e}"))?;
+        .map_err(|e| format!("{PYTHON_MISSING}: {e}"))?;
     let mut stdin = child
         .stdin
         .take()
@@ -76,7 +96,17 @@ async fn execute_at(
         .await
         .map_err(|_| "Supervisor excedeu o tempo máximo de resposta".to_string())??;
     if !output.status.success() {
-        return Err("Supervisor não iniciou corretamente. Verifique Python 3.11+ e as permissões do diretório local.".into());
+        // Show the interpreter's own message (wrong Python version, Store stub, permissions).
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| format!(" Detalhe: {}", l.trim()))
+            .unwrap_or_default();
+        return Err(format!(
+            "Supervisor não iniciou corretamente. Verifique Python 3.11+ e as permissões do diretório local.{detail}"
+        ));
     }
     let reply: Value = serde_json::from_slice(&output.stdout)
         .map_err(|_| "Resposta inválida do supervisor".to_string())?;

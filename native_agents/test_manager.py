@@ -385,5 +385,91 @@ sys.exit(1)
         with self.assertRaises(ValueError):
             self.store.create_job('codex', 'gpt-x', str(self.cwd), 'x', auth_mode='outra')
 
+
+class AccountOverviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = m.Store(Path(self.tmp.name) / 'data')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_claude_overview_reads_quota_and_never_returns_tokens(self):
+        p = self.store.add_profile('claude', 'TECH')
+        home = Path(p['home'])
+        (home / '.credentials.json').write_text(json.dumps({'claudeAiOauth': {
+            'accessToken': 'SECRET-TOKEN', 'expiresAt': (time.time() + 3600) * 1000,
+            'subscriptionType': 'max'}}), encoding='utf-8')
+        (home / '.claude.json').write_text(json.dumps({'oauthAccount': {'emailAddress': 'a@b.com'}}), encoding='utf-8')
+        seen = {}
+        def fetch(url, headers, timeout):
+            seen['url'], seen['auth'] = url, headers['Authorization']
+            return {'five_hour': {'utilization': 37.0, 'resets_at': '2026-12-12T09:00:00Z'},
+                    'seven_day': {'utilization': 12.4, 'resets_at': '2026-12-17T00:00:00Z'}}
+        out = m.overview(self.store, fetch=fetch)
+        self.assertEqual(seen['url'], m.CLAUDE_USAGE_URL)
+        self.assertEqual(seen['auth'], 'Bearer SECRET-TOKEN')
+        account = out['accounts'][0]
+        self.assertEqual((account['email'], account['plan'], account['active']), ('a@b.com', 'max', True))
+        self.assertEqual(account['five_hour']['remaining_percent'], 63)
+        self.assertEqual(account['weekly']['remaining_percent'], 88)
+        self.assertNotIn('SECRET-TOKEN', json.dumps(out))
+
+    def test_claude_expired_or_missing_login_skips_network(self):
+        p = self.store.add_profile('claude', 'Sem login')
+        def fetch(*_):
+            raise AssertionError('não deve chamar a rede')
+        account = m.overview(self.store, fetch=fetch)['accounts'][0]
+        self.assertFalse(account['connected'])
+        self.assertEqual(account['error'], 'Login necessário')
+        (Path(p['home']) / '.credentials.json').write_text(json.dumps({'claudeAiOauth': {
+            'accessToken': 'x', 'expiresAt': 1000}}), encoding='utf-8')
+        account = m.overview(self.store, fetch=fetch)['accounts'][0]
+        self.assertIn('expirada', account['error'])
+
+    def test_codex_overview_uses_backend_windows_then_session_log(self):
+        import base64
+        p = self.store.add_profile('codex', 'Codex 1')
+        home = Path(p['home'])
+        claims = base64.urlsafe_b64encode(json.dumps({'email': 'c@d.com',
+            'https://api.openai.com/auth': {'chatgpt_plan_type': 'plus'}}).encode()).decode().rstrip('=')
+        (home / 'auth.json').write_text(json.dumps({'tokens': {'access_token': 'TOK', 'account_id': 'acc',
+            'id_token': f'h.{claims}.s'}}), encoding='utf-8')
+        def fetch(url, headers, timeout):
+            self.assertEqual(headers['ChatGPT-Account-Id'], 'acc')
+            return {'plan_type': 'pro', 'rate_limit': {
+                'primary_window': {'used_percent': 20, 'limit_window_seconds': 18000, 'reset_at': 1800000000},
+                'secondary_window': {'used_percent': 70, 'limit_window_seconds': 604800, 'reset_after_seconds': 60}}}
+        account = m.overview(self.store, fetch=fetch)['accounts'][0]
+        self.assertEqual((account['email'], account['plan'], account['source']), ('c@d.com', 'pro', 'api'))
+        self.assertEqual((account['five_hour']['remaining_percent'], account['weekly']['remaining_percent']), (80, 30))
+        self.assertNotIn('TOK', json.dumps(account))
+        sessions = home / 'sessions' / '2026' / '12' / '12'
+        sessions.mkdir(parents=True)
+        (sessions / 'rollout-x.jsonl').write_text(json.dumps({'type': 'event_msg', 'payload': {
+            'type': 'token_count', 'rate_limits': {'primary': {'used_percent': 50, 'window_minutes': 300,
+            'resets_at': 1800000000}, 'secondary': {'used_percent': 5, 'window_minutes': 10080}}}}) + '\n',
+            encoding='utf-8')
+        def offline(*_):
+            raise OSError('sem rede')
+        account = m.overview(self.store, fetch=offline)['accounts'][0]
+        self.assertEqual(account['source'], 'sessao')
+        self.assertEqual((account['five_hour']['remaining_percent'], account['weekly']['remaining_percent']), (50, 95))
+
+    def test_overview_reports_last_use_and_does_not_change_active_account(self):
+        a = self.store.add_profile('claude', 'A')
+        b = self.store.add_profile('claude', 'B')
+        cwd = Path(self.tmp.name)
+        job = self.store.create_job('claude', 'sonnet', str(cwd), 'oi')
+        self.store.update_job(job['id'], profile_id=a['id'], status='quota')
+        out = m.overview(self.store, fetch=lambda *_: {})['accounts']
+        self.assertEqual([x['active'] for x in out], [True, False])
+        self.assertEqual(out[0]['last_status'], 'quota')
+        self.assertEqual(out[0]['jobs'], 1)
+        self.assertIsNone(out[1]['last_used'])
+        self.assertEqual([p['enabled'] for p in self.store.profiles()], [1, 0])
+        self.assertEqual(m.bridge(self.store, {'action': 'snapshot'})['profiles'][1]['id'], b['id'])
+
+
 if __name__ == '__main__':
     unittest.main()
