@@ -17,6 +17,7 @@ mod compare;
 pub mod git;
 pub mod model;
 pub mod native;
+mod notify;
 mod split;
 mod team;
 
@@ -208,6 +209,8 @@ impl Orchestrator {
             idempotency_key: key,
             at: now(),
         });
+        // Só enfileira: a entrega acontece fora daqui, sem segurar o lock do estado.
+        notify::on_transition(state, idx, from, to, reason);
     }
 
     fn task_idx(state: &State, id: &str) -> Result<usize, String> {
