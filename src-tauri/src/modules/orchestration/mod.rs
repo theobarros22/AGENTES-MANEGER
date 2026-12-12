@@ -17,6 +17,7 @@ mod compare;
 pub mod git;
 pub mod model;
 pub mod native;
+mod split;
 mod team;
 
 use model::*;
@@ -250,6 +251,10 @@ impl Orchestrator {
             "get_team" => self.get_team(req(&payload, "teamId")?),
             "retry_role" => self.retry_role(&payload),
             "answer_question" => self.answer_question(&payload),
+            "create_split" => self.create_split(&payload),
+            "get_split" => self.get_split(req(&payload, "splitId")?),
+            "plan_split" => self.plan_split(&payload),
+            "integrate_split" => self.integrate_split(&payload),
             other => Err(format!("Ação desconhecida: {other}")),
         }
     }
@@ -257,13 +262,14 @@ impl Orchestrator {
     // ----- queries -------------------------------------------------------------------------
 
     fn list(&self) -> Result<Value, String> {
-        let (projects, tasks, comparisons, teams) = {
+        let (projects, tasks, comparisons, teams, splits) = {
             let state = self.lock_state();
             (
                 state.projects.clone(),
                 state.tasks.clone(),
                 state.comparisons.clone(),
                 state.teams.clone(),
+                state.splits.clone(),
             )
         };
         let views: Vec<Value> = tasks.iter().map(task_view).collect();
@@ -281,6 +287,7 @@ impl Orchestrator {
             "comparisons": comparisons,
             "teams": teams,
             "questions": team::open_questions(&tasks),
+            "splits": splits.iter().map(|s| split::split_view(s, &tasks)).collect::<Vec<_>>(),
         }))
     }
 
@@ -446,6 +453,7 @@ impl Orchestrator {
             candidate_label: candidate.map(|(_, l, _)| l.to_string()).unwrap_or_default(),
             team_id: None,
             questions: vec![],
+            split_id: None,
         };
         task.waiting_reason = waiting_reason(&task);
         let seq = state.next_seq.max(1);
@@ -1061,6 +1069,14 @@ impl Orchestrator {
                     return;
                 }
                 _ => Self::transition(&mut state, idx, to, &reason, "supervisor", None),
+            }
+            // A verified part may complete its split: merge the parts in the background.
+            if let (Stage::InReview, Some(split_id)) = (to, state.tasks[idx].split_id.clone()) {
+                let _ = self.persist(&state);
+                drop(state);
+                let this = self.clone();
+                std::thread::spawn(move || this.auto_integrate_split(&split_id));
+                return;
             }
         }
         let _ = self.persist(&state);
