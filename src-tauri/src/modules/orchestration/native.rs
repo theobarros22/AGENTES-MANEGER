@@ -54,15 +54,23 @@ pub fn parse(spec: &str) -> Result<Spec, String> {
     })
 }
 
-pub fn prompt(title: &str, brief: &str, attempt: u32, last_reason: &str) -> String {
+pub fn prompt(title: &str, brief: &str, attempt: u32, last_reason: &str, answers: &str) -> String {
     let mut out = format!(
         "Tarefa: {title}\n\n{}\n\n\
          Regras desta execução:\n\
          - Trabalhe só nesta pasta (uma worktree git separada para esta tarefa).\n\
          - Edite os arquivos necessários. NÃO faça commit nem push: o supervisor faz o commit quando você terminar.\n\
-         - Ao final, escreva um resumo curto do que mudou e do que ficou pendente.",
+         - Ao final, escreva um resumo curto do que mudou e do que ficou pendente.\n\
+         - Se precisar de uma decisão do usuário antes de editar, não edite nada e termine com uma linha \
+         `PERGUNTA: <sua pergunta>` e, se houver alternativas, `OPCOES: <a> | <b>`.",
         if brief.trim().is_empty() { title } else { brief.trim() }
     );
+    if !answers.trim().is_empty() {
+        out.push_str(&format!(
+            "\n\nRespostas do usuário às suas perguntas:\n{}",
+            answers.trim()
+        ));
+    }
     if attempt > 1 && !last_reason.trim().is_empty() {
         out.push_str(&format!(
             "\n\nEsta é a tentativa {attempt}. Motivo da anterior não ter sido aceita: {last_reason}"
@@ -124,71 +132,20 @@ pub fn run_with(
     log: &Path,
     timeout: Duration,
 ) -> Result<Outcome, String> {
-    let started = bridge(json!({
-        "action": "run",
-        "provider": spec.provider,
-        "model": spec.model,
-        "cwd": worktree.to_string_lossy(),
-        "prompt": prompt,
-        "edits": true,
-    }))?;
-    let job_id = started
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or("O supervisor nativo não devolveu o id da execução")?
-        .to_string();
-    let deadline = Instant::now() + timeout;
-    let mut output = String::new();
-    let status = loop {
-        std::thread::sleep(poll);
-        let job = bridge(json!({ "action": "job", "id": job_id }))?;
-        output = job
-            .get("output")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let _ = std::fs::write(
-            log,
-            format!(
-                "agente nativo {}/{} · execução {job_id}\n{output}",
-                spec.provider, spec.model
-            ),
-        );
-        let status = job
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if status != "queued" && status != "running" {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = bridge(json!({ "action": "cancel", "id": job_id }));
-            return Err(format!(
-                "Agente nativo excedeu {}s; execução cancelada",
-                timeout.as_secs()
-            ));
-        }
-    };
-    match status.as_str() {
-        "completed" => {}
-        "quota" => {
-            return Err(format!(
-                "Limite de uso da assinatura {} atingido. A tarefa não foi passada para outra conta; aguarde a renovação.",
-                spec.provider
-            ))
-        }
-        "no_accounts" => {
-            return Err(format!(
-                "Nenhuma conta ativa de {} na página Agentes",
-                spec.provider
-            ))
-        }
-        "busy" => return Err("Já existe uma tarefa nativa em execução; tente de novo depois".into()),
-        other => return Err(format!("Agente nativo terminou com estado {other}")),
-    }
-
+    let (output, job_id) = run_job(bridge, poll, spec, worktree, prompt, true, log, timeout)?;
     if git::status(worktree, false)?.is_empty() {
+        // No edits: the agent may have stopped to ask the user a decision (ask_user).
+        let said = summary(&output);
+        if let Some((question, options)) = parse_question(&said) {
+            return Ok(Outcome {
+                handoff: json!({
+                    "summary": super::tail(&said, SUMMARY_MAX),
+                    "question": question,
+                    "options": options,
+                }),
+                job_id,
+            });
+        }
         return Err("O agente terminou sem alterar arquivos".into());
     }
     git::git(worktree, &["add", "-A"])?;
@@ -215,6 +172,119 @@ pub fn run_with(
         }),
         job_id,
     })
+}
+
+/// Read-only run used by reviewer/QA roles: no edit permission, nothing is committed.
+pub fn review(
+    spec: &Spec,
+    cwd: &Path,
+    prompt: String,
+    log: &Path,
+    timeout: Duration,
+) -> Result<String, String> {
+    let (bridge, poll) = default_bridge()?;
+    run_job(&bridge, poll, spec, cwd, prompt, false, log, timeout).map(|(out, _)| summary(&out))
+}
+
+/// `PERGUNTA: ...` (+ optional `OPCOES: a | b`) in what the agent said.
+pub fn parse_question(said: &str) -> Option<(String, Vec<String>)> {
+    let mut question = None;
+    let mut options = vec![];
+    for line in said.lines() {
+        let line = line.trim().trim_start_matches(['*', '-', ' ']);
+        let upper = line.to_uppercase();
+        if let Some(rest) = upper
+            .strip_prefix("PERGUNTA:")
+            .map(|_| &line["PERGUNTA:".len()..])
+        {
+            question = Some(rest.trim().to_string());
+        } else if upper.starts_with("OPCOES:") || upper.starts_with("OPÇÕES:") {
+            let rest = line.split_once(':').map(|x| x.1).unwrap_or("");
+            options = rest
+                .split('|')
+                .map(|o| o.trim().to_string())
+                .filter(|o| !o.is_empty())
+                .take(4)
+                .collect();
+        }
+    }
+    question.filter(|q| !q.is_empty()).map(|q| (q, options))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_job(
+    bridge: &Bridge,
+    poll: Duration,
+    spec: &Spec,
+    worktree: &Path,
+    prompt: String,
+    edits: bool,
+    log: &Path,
+    timeout: Duration,
+) -> Result<(String, String), String> {
+    let started = bridge(json!({
+        "action": "run",
+        "provider": spec.provider,
+        "model": spec.model,
+        "cwd": worktree.to_string_lossy(),
+        "prompt": prompt,
+        "edits": edits,
+    }))?;
+    let job_id = started
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("O supervisor nativo não devolveu o id da execução")?
+        .to_string();
+    let deadline = Instant::now() + timeout;
+    let (status, output) = loop {
+        std::thread::sleep(poll);
+        let job = bridge(json!({ "action": "job", "id": job_id }))?;
+        let output = job
+            .get("output")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let _ = std::fs::write(
+            log,
+            format!(
+                "agente nativo {}/{} · execução {job_id}\n{output}",
+                spec.provider, spec.model
+            ),
+        );
+        let status = job
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if status != "queued" && status != "running" {
+            break (status, output);
+        }
+        if Instant::now() >= deadline {
+            let _ = bridge(json!({ "action": "cancel", "id": job_id }));
+            return Err(format!(
+                "Agente nativo excedeu {}s; execução cancelada",
+                timeout.as_secs()
+            ));
+        }
+    };
+    match status.as_str() {
+        "completed" => {}
+        "quota" => {
+            return Err(format!(
+                "Limite de uso da assinatura {} atingido. A tarefa não foi passada para outra conta; aguarde a renovação.",
+                spec.provider
+            ))
+        }
+        "no_accounts" => {
+            return Err(format!(
+                "Nenhuma conta ativa de {} na página Agentes",
+                spec.provider
+            ))
+        }
+        "busy" => return Err("Já existe uma tarefa nativa em execução; tente de novo depois".into()),
+        other => return Err(format!("Agente nativo terminou com estado {other}")),
+    }
+    Ok((output, job_id))
 }
 
 /// Só o que o agente disse (linhas `[output]` do supervisor), sem status nem diagnóstico.

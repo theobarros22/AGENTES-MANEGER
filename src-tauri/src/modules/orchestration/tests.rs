@@ -690,3 +690,316 @@ fn native_executor_spec_is_validated() {
         .dispatch(json!({"action": "create_task", "projectId": p["id"], "title": "t"}))
         .is_err());
 }
+
+// ----- Equipes ----------------------------------------------------------------------------
+
+const TEAM_DEV: &str = r#"
+set -e
+if [ "$ORQ_ATTEMPT" = 1 ]; then
+  echo v1 > value.txt
+else
+  case "$ORQ_FEEDBACK" in *"use v2"*) ;; *) echo "sem retorno do revisor: $ORQ_FEEDBACK"; exit 3;; esac
+  case "$ORQ_ANSWERS" in
+    *"R: b"*) echo v2-b > value.txt ;;
+    *) printf '{"question":"Qual sufixo?","options":["a","b"]}' > "$ORQ_HANDOFF"; exit 0 ;;
+  esac
+fi
+git add value.txt
+git -c user.name=dev -c user.email=dev@local commit -qm "dev $ORQ_ATTEMPT"
+printf '{"summary":"valor %s","claimedStatus":"done"}' "$(cat value.txt)" > "$ORQ_HANDOFF"
+"#;
+
+const TEAM_REVIEWER: &str = r#"
+if grep -q v1 value.txt; then
+  printf '{"verdict":"request_changes","notes":"use v2"}' > "$ORQ_VERDICT"
+else
+  printf '{"verdict":"approve","notes":"ok"}' > "$ORQ_VERDICT"
+fi
+"#;
+
+const TEAM_QA: &str = r#"
+case "$ORQ_ANSWERS" in
+  *"R: sim"*) grep -q v2 value.txt ;;
+  *) printf '{"verdict":"ask_user","question":"Publicar?","options":["sim","nao"]}' > "$ORQ_VERDICT" ;;
+esac
+"#;
+
+fn wait_team(orch: &Arc<Orchestrator>, team: &str, stage: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let view = call(orch, json!({"action": "get_team", "teamId": team}));
+        if view["stage"] == stage {
+            return view;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "tempo esgotado esperando {stage}; etapa {} ({}): {}",
+            view["stage"],
+            view["holder"],
+            view["task"]["lastReason"]
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn team_hands_work_between_roles_asks_user_and_binds_approval_to_sha() {
+    let (_dir, repo, orch) = fixture();
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Equipe", "repoPath": repo,
+               "baseRef": "main", "verifyCommand": "test -s value.txt"}),
+    );
+    // Validation: first role must be the implementer; reviewers need an executor.
+    assert!(orch
+        .dispatch(json!({"action": "create_team", "projectId": project["id"], "title": "x",
+            "roles": [{"role": "reviewer", "executorCommand": "true"}, {"role": "qa", "executorCommand": "true"}]}))
+        .is_err());
+    assert!(orch
+        .dispatch(
+            json!({"action": "create_team", "projectId": project["id"], "title": "x",
+            "roles": [{"role": "dev", "executorCommand": "true"}, {"role": "reviewer"}]})
+        )
+        .is_err());
+
+    let team = call(
+        &orch,
+        json!({"action": "create_team", "projectId": project["id"], "title": "Valor v2",
+        "brief": "Trocar o valor", "start": true,
+        "roles": [
+          {"role": "dev", "executorCommand": TEAM_DEV},
+          {"role": "reviewer", "executorCommand": TEAM_REVIEWER},
+          {"role": "qa", "label": "QA", "executorCommand": TEAM_QA}
+        ]}),
+    );
+    let team_id = team["id"].as_str().unwrap().to_string();
+    let task_id = team["taskId"].as_str().unwrap().to_string();
+    assert_eq!(team["roles"][1]["label"], "Revisor");
+
+    // Attempt 1 passes the check, the reviewer requests changes and the work goes back to the
+    // implementer by itself. Attempt 2 stops to ask the user (ask_user card).
+    let asked = wait_team(&orch, &team_id, "waiting_user");
+    assert_eq!(asked["attempt"], 2);
+    let reviewer_runs: Vec<&Value> = asked["runs"].as_array().unwrap().iter().collect();
+    assert_eq!(reviewer_runs[0]["status"], "requested_changes");
+    assert_eq!(reviewer_runs[0]["notes"], "use v2");
+    let list = call(&orch, json!({"action": "list"}));
+    let q = &list["questions"][0];
+    assert_eq!(q["question"], "Qual sufixo?");
+    assert_eq!(q["askedBy"], "Implementador");
+    assert_eq!(q["teamId"], team_id.as_str());
+    let qid = q["id"].as_str().unwrap().to_string();
+
+    // Answering twice is idempotent; a different answer is refused.
+    call(
+        &orch,
+        json!({"action": "answer_question", "taskId": task_id, "questionId": qid, "answer": "b"}),
+    );
+    let dup = call(
+        &orch,
+        json!({"action": "answer_question", "taskId": task_id, "questionId": qid, "answer": "b"}),
+    );
+    assert_eq!(dup["duplicate"], true);
+    assert!(orch
+        .dispatch(json!({"action": "answer_question", "taskId": task_id, "questionId": qid, "answer": "a"}))
+        .is_err());
+
+    // Same attempt resumes with the answer, reviewer approves, QA asks before testing.
+    let qa_asks = wait_team(&orch, &team_id, "waiting_user");
+    let sha = qa_asks["headSha"].as_str().unwrap().to_string();
+    assert_eq!(qa_asks["attempt"], 2);
+    assert_eq!(qa_asks["pipeline"][1]["status"], "approved");
+    assert_eq!(qa_asks["pipeline"][2]["status"], "asked_user");
+    let open = &qa_asks["task"]["questions"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(open["askedBy"], "QA");
+    assert_eq!(open["sha"], sha.as_str());
+    // The user's final approval is impossible while a role has not approved the SHA.
+    assert!(orch
+        .dispatch(json!({"action": "decide", "taskId": task_id, "sha": sha, "choice": "approve", "actor": "eu"}))
+        .is_err());
+    call(
+        &orch,
+        json!({"action": "answer_question", "taskId": task_id, "questionId": open["id"], "answer": "sim"}),
+    );
+
+    let review = wait_team(&orch, &team_id, "in_review");
+    assert_eq!(review["status"], "awaiting_you");
+    assert_eq!(review["headSha"], sha.as_str());
+    assert_eq!(
+        review["task"]["currentDelivery"]["check"]["testedSha"],
+        sha.as_str()
+    );
+    for role in review["pipeline"].as_array().unwrap().iter().skip(1) {
+        assert_eq!(role["status"], "approved", "{role}");
+    }
+    let approved = call(
+        &orch,
+        json!({"action": "decide", "taskId": task_id, "sha": sha, "choice": "approve", "actor": "eu"}),
+    );
+    assert_eq!(approved["task"]["stage"], "ready");
+    assert_eq!(approved["task"]["approvedSha"], sha.as_str());
+}
+
+#[test]
+fn team_role_that_edits_sources_gives_no_verdict_and_can_be_repeated() {
+    let (dir, repo, orch) = fixture();
+    let marker = dir.path().join("ja-editou");
+    // First run edits a versioned file in its checkout (not allowed); the repeat behaves.
+    let reviewer = format!(
+        r#"if [ ! -f "{m}" ]; then touch "{m}"; echo x >> value.txt; fi; printf '{{"verdict":"approve"}}' > "$ORQ_VERDICT""#,
+        m = marker.display()
+    );
+    let executor =
+        "echo 2 > value.txt && git add . && git -c user.name=d -c user.email=d@l commit -qm d";
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Equipe", "repoPath": repo,
+               "baseRef": "main", "verifyCommand": "test -s value.txt", "executorCommand": executor}),
+    );
+    let team = call(
+        &orch,
+        json!({"action": "create_team", "projectId": project["id"], "title": "Rev", "start": true,
+               "roles": [{"role": "dev"}, {"role": "reviewer", "executorCommand": reviewer}]}),
+    );
+    let team_id = team["id"].as_str().unwrap().to_string();
+    let task_id = team["taskId"].as_str().unwrap().to_string();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let errored = loop {
+        let v = call(&orch, json!({"action": "get_team", "teamId": team_id}));
+        if v["status"] == "role_error" {
+            break v;
+        }
+        assert!(Instant::now() < deadline, "sem erro de papel: {v}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(errored["pipeline"][1]["status"], "error");
+    assert!(errored["runs"][0]["notes"]
+        .as_str()
+        .unwrap()
+        .contains("alterou fontes versionadas"));
+    // The implementer worktree and the delivered SHA are untouched by the reviewer.
+    let sha = errored["headSha"].as_str().unwrap().to_string();
+    let wt = PathBuf::from(errored["task"]["worktree"]["path"].as_str().unwrap());
+    assert_eq!(git::head(&wt).unwrap(), sha);
+    assert_eq!(
+        std::fs::read_to_string(wt.join("value.txt")).unwrap(),
+        "2\n"
+    );
+
+    call(&orch, json!({"action": "retry_role", "taskId": task_id}));
+    let review = wait_team(&orch, &team_id, "in_review");
+    assert_eq!(review["pipeline"][1]["status"], "approved");
+    assert_eq!(review["runs"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn restart_during_team_review_marks_role_run_as_error() {
+    let (_dir, repo, orch) = fixture();
+    let executor =
+        "echo 2 > value.txt && git add . && git -c user.name=d -c user.email=d@l commit -qm d";
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Equipe", "repoPath": repo,
+               "baseRef": "main", "verifyCommand": "true", "executorCommand": executor}),
+    );
+    let team = call(
+        &orch,
+        json!({"action": "create_team", "projectId": project["id"], "title": "Lento", "start": true,
+               "roles": [{"role": "dev"}, {"role": "qa", "executorCommand": "sleep 30"}]}),
+    );
+    let team_id = team["id"].as_str().unwrap().to_string();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while call(&orch, json!({"action": "get_team", "teamId": team_id}))["status"] != "reviewing" {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let root = orch.root.clone();
+    let reopened = Orchestrator::open(root).unwrap();
+    let v = call(&reopened, json!({"action": "get_team", "teamId": team_id}));
+    assert_eq!(v["stage"], "team_review");
+    assert_eq!(v["status"], "role_error");
+    assert_eq!(v["runs"][0]["status"], "error");
+    assert_eq!(v["task"]["nextActions"][0]["action"], "retry_role");
+}
+
+#[test]
+fn native_team_dev_asks_user_and_native_reviewer_reads_without_edits() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let (_dir, repo, orch) = fixture();
+    let runs = Arc::new(AtomicU32::new(0));
+    let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let (r, s) = (runs.clone(), seen.clone());
+    let bridge: native::Bridge = Arc::new(move |p: Value| {
+        s.lock().unwrap().push(p.clone());
+        match p["action"].as_str().unwrap() {
+            "run" => {
+                let n = r.fetch_add(1, Ordering::SeqCst) + 1;
+                if n == 2 {
+                    let cwd = PathBuf::from(p["cwd"].as_str().unwrap());
+                    std::fs::write(cwd.join("value.txt"), "2\n").unwrap();
+                }
+                Ok(json!({"id": format!("job{n}")}))
+            }
+            "job" => {
+                let output = match p["id"].as_str().unwrap() {
+                    "job1" => "[output] Preciso saber antes.\n[output] PERGUNTA: Qual valor?\n[output] OPCOES: 2 | 3\n",
+                    "job2" => "[output] valor ajustado\n",
+                    _ => "[output] Diff correto.\n[output] VEREDITO: APROVAR\n",
+                };
+                Ok(json!({"status": "completed", "output": output}))
+            }
+            other => Ok(json!({"ignored": other})),
+        }
+    });
+    *native::TEST_BRIDGE.lock().unwrap() = Some((bridge, Duration::from_millis(10)));
+
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Nativo", "repoPath": repo, "baseRef": "main",
+               "verifyCommand": VERIFY}),
+    );
+    let team = call(
+        &orch,
+        json!({"action": "create_team", "projectId": project["id"], "title": "Valor",
+               "brief": "Troque o valor", "start": true,
+               "roles": [{"role": "dev", "executorCommand": "native:claude:sonnet"},
+                         {"role": "reviewer", "executorCommand": "native:codex:gpt-5.1-codex"}]}),
+    );
+    let team_id = team["id"].as_str().unwrap().to_string();
+    let task_id = team["taskId"].as_str().unwrap().to_string();
+    let asked = wait_team(&orch, &team_id, "waiting_user");
+    let q = asked["task"]["questions"][0].clone();
+    assert_eq!(q["question"], "Qual valor?");
+    assert_eq!(q["options"], json!(["2", "3"]));
+    call(
+        &orch,
+        json!({"action": "answer_question", "taskId": task_id, "questionId": q["id"], "answer": "2"}),
+    );
+    let review = wait_team(&orch, &team_id, "in_review");
+    assert_eq!(review["attempt"], 1, "a pergunta não gasta tentativa");
+    assert_eq!(review["pipeline"][1]["status"], "approved");
+
+    let calls = seen.lock().unwrap().clone();
+    let run_calls: Vec<&Value> = calls.iter().filter(|c| c["action"] == "run").collect();
+    assert_eq!(run_calls.len(), 3);
+    assert!(run_calls[0]["prompt"]
+        .as_str()
+        .unwrap()
+        .contains("PERGUNTA:"));
+    assert!(run_calls[1]["prompt"].as_str().unwrap().contains("R: 2"));
+    assert_eq!(run_calls[2]["provider"], "codex");
+    assert_eq!(run_calls[2]["edits"], false);
+    let review_prompt = run_calls[2]["prompt"].as_str().unwrap();
+    assert!(review_prompt.contains("revisor"));
+    assert!(review_prompt.contains("+2"));
+    assert_ne!(
+        run_calls[2]["cwd"], run_calls[1]["cwd"],
+        "revisor usa checkout próprio"
+    );
+    *native::TEST_BRIDGE.lock().unwrap() = None;
+}
