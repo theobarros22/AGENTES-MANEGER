@@ -281,7 +281,7 @@ impl AppConfig {
         Self {
             config_revision: 0,
             language: crate::modules::i18n::default_language(),
-            theme: "system".to_string(),
+            theme: "dark".to_string(),
             auto_refresh: true,
             refresh_interval: 10,
             startup_refresh: true,

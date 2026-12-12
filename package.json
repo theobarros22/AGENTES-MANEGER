@@ -21,6 +21,8 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.0",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
     "@lobehub/fluent-emoji": "^4.1.0",
     "@lobehub/icons": "^5.19.3",
     "@lobehub/ui": "^4.33.4",

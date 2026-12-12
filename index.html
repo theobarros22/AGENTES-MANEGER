@@ -13,13 +13,14 @@
                        (typeof window !== 'undefined' && window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label === 'mini');
         const savedTheme = localStorage.getItem('app-theme-preference');
         const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-        const shouldBeDark = savedTheme === 'dark' || ((!savedTheme || savedTheme === 'system') && systemDark);
+        // Dark is the default until the user picks another theme.
+        const shouldBeDark = !savedTheme || savedTheme === 'dark' || (savedTheme === 'system' && systemDark);
 
         if (isMini) {
           document.documentElement.classList.add('mini-window');
           document.documentElement.style.backgroundColor = 'transparent';
         } else {
-          document.documentElement.style.backgroundColor = shouldBeDark ? '#0b0c0e' : '#FAFBFC';
+          document.documentElement.style.backgroundColor = shouldBeDark ? '#181a1b' : '#f6f6f5';
         }
 
         if (shouldBeDark) {
@@ -58,11 +59,11 @@
   <style>
     /* Critical CSS: Match resolved surface color for main window */
     html:not(.mini-window) {
-      background-color: #FAFBFC;
+      background-color: #f6f6f5;
     }
 
     html.dark:not(.mini-window) {
-      background-color: #0b0c0e;
+      background-color: #181a1b;
     }
 
     html.mini-window,

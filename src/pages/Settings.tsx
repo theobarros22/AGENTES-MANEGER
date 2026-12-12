@@ -49,7 +49,7 @@ function Settings() {
     const [appVersion, setAppVersion] = useState<string>('5.0.6');
     const [formData, setFormData] = useState<AppConfig>({
         language: 'zh',
-        theme: 'system',
+        theme: 'dark',
         auto_refresh: false,
         refresh_interval: 10,
         startup_refresh: true,
