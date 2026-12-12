@@ -34,10 +34,15 @@ pub(super) fn notice_for(
         (EventKind::WaitingUser, d)
     } else if from == to {
         return None;
-    } else if reason.contains(QUOTA_MARK) {
+    } else if to == Stage::QuotaPaused || reason.contains(QUOTA_MARK) {
         (
             EventKind::Quota,
-            "A assinatura do agente atingiu o limite de uso e a tarefa parou. Ela não foi passada para outra conta; tente de novo depois da renovação.".to_string(),
+            "A cota da conta do agente acabou e a tarefa foi pausada onde parou, sem gastar tentativa. Ela retoma sozinha quando a cota dessa conta renovar, ou toque em Retomar no app. Não foi passada para outra conta.".to_string(),
+        )
+    } else if from == Stage::QuotaPaused {
+        (
+            EventKind::Quota,
+            format!("Tarefa retomada depois da pausa por cota (tentativa {attempt})."),
         )
     } else if to == Stage::InReview {
         let d = if from == Stage::TeamReview {

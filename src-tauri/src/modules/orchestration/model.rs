@@ -48,6 +48,10 @@ pub enum Stage {
     TeamReview,
     /// An agent asked the user a question and waits for the answer (ask_user card).
     WaitingUser,
+    /// The active account of the agent's service ran out of quota. The work stopped where it
+    /// was, without spending an attempt, and resumes when that same account renews or when
+    /// the user resumes it by hand. Never resumed on another account by the supervisor.
+    QuotaPaused,
 }
 
 impl Stage {
@@ -65,6 +69,7 @@ impl Stage {
             Stage::Discarded => "Descartada",
             Stage::TeamReview => "Revisão da equipe",
             Stage::WaitingUser => "Aguardando sua resposta",
+            Stage::QuotaPaused => "Pausada por cota",
         }
     }
 }
@@ -178,12 +183,24 @@ pub struct Task {
     /// ask_user cards raised by the agents of this task, answered or not.
     #[serde(default)]
     pub questions: Vec<Question>,
+    /// Quota pauses of this task, the open one last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quota_pauses: Vec<QuotaPause>,
     /// Set when the task is one part (or the integration) of a split ("Dividir").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_id: Option<String>,
 }
 
 impl Task {
+    pub fn open_pause(&self) -> Option<&QuotaPause> {
+        self.quota_pauses.last().filter(|p| p.resumed_at.is_none())
+    }
+    /// The last pause, resumed, of this attempt/role: tells the next run where to pick up.
+    pub fn resumed_pause(&self, attempt: u32, role_index: usize) -> Option<&QuotaPause> {
+        self.quota_pauses.last().filter(|p| {
+            p.resumed_at.is_some() && p.attempt == attempt && p.role_index == role_index
+        })
+    }
     pub fn open_question(&self) -> Option<&Question> {
         self.questions.iter().rev().find(|q| q.answer.is_none())
     }
@@ -193,6 +210,87 @@ impl Task {
     pub fn current_delivery_mut(&mut self) -> Option<&mut Delivery> {
         self.deliveries.last_mut()
     }
+}
+
+/// Resume point of a task stopped because the account of its agent ran out of quota.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaPause {
+    pub id: String,
+    /// `claude`, `codex`, or the service a simulated executor reported.
+    pub service: String,
+    /// Native profile that ran out (None for simulated executors).
+    pub account_id: Option<String>,
+    pub account_label: String,
+    /// Stage resumed: `running` (implementer) or `team_review` (reviewer/QA role).
+    pub resume: Stage,
+    /// The same attempt continues: a pause never spends an attempt.
+    pub attempt: u32,
+    pub role_index: usize,
+    /// SHA under review when a role ran out; None while the implementer works.
+    pub sha: Option<String>,
+    /// Branch HEAD of the task worktree when it stopped (uncommitted edits stay in place).
+    pub head_sha: Option<String>,
+    /// Native conversation that continues on the same account.
+    pub session_id: Option<String>,
+    /// When the client said the limit renews (unix ms), if it said.
+    pub resets_at: Option<i64>,
+    /// Next automatic check (unix ms).
+    pub next_check_at: i64,
+    /// Automatic resumes tried that hit the limit again.
+    pub checks: u32,
+    pub message: String,
+    pub paused_at: i64,
+    pub resumed_at: Option<i64>,
+    pub resumed_by: Option<String>,
+    /// `same_account`, `account:<label>` or `api_key`.
+    pub resumed_with: Option<String>,
+}
+
+/// Account of the service for the next run: subscription (default) or the user's API key.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiReserve {
+    /// Used only when the user turned it on.
+    pub enabled: bool,
+    /// Encrypted with the app key (`utils::crypto`); never returned by the API.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key_enc: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaPolicy {
+    /// Without a known renewal time, minutes until the first automatic check (doubles up to 6 h).
+    pub recheck_minutes: u64,
+    /// Paid API key reserve per service (`claude`, `codex`).
+    #[serde(default)]
+    pub api_reserve: BTreeMap<String, ApiReserve>,
+}
+
+impl Default for QuotaPolicy {
+    fn default() -> Self {
+        Self {
+            recheck_minutes: 30,
+            api_reserve: BTreeMap::new(),
+        }
+    }
+}
+
+/// Something the user may want on their phone ("quota_paused", "quota_resumed").
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    pub seq: u64,
+    pub kind: String,
+    pub task_id: String,
+    pub title: String,
+    pub service: String,
+    pub account: String,
+    pub resets_at: Option<i64>,
+    pub message: String,
+    pub at: i64,
 }
 
 /// Winner of a comparison: always a task *and* the SHA that was verified and approved.
@@ -268,6 +366,8 @@ pub enum RoleRunStatus {
     Error,
     /// A new delivery arrived while the role was running; its verdict no longer applies.
     Superseded,
+    /// The role's account ran out of quota; the same role runs again on the same SHA.
+    QuotaPaused,
 }
 
 /// One pass of a reviewer/QA role over one verified SHA.
@@ -373,4 +473,9 @@ pub struct State {
     pub next_seq: u64,
     /// Idempotency key -> recorded response of the first call.
     pub idempotency: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub quota_policy: QuotaPolicy,
+    /// Latest notices (bounded), also delivered to the notice hook.
+    #[serde(default)]
+    pub notices: Vec<Notice>,
 }

@@ -149,7 +149,7 @@ fn split_status(split: &Split, tasks: &[Task]) -> &'static str {
         .filter(|t| t.stage != Stage::Discarded)
     {
         return match int.stage {
-            Stage::Queued | Stage::Running => "merging",
+            Stage::Queued | Stage::Running | Stage::QuotaPaused => "merging",
             Stage::Verifying => "verifying",
             Stage::InReview => "in_review",
             Stage::Ready => "approved",
@@ -365,8 +365,17 @@ impl Orchestrator {
             let timeout = Duration::from_secs(project.executor_timeout_secs);
             let planned = if let Some(spec) = split.planner.strip_prefix("native:") {
                 native::parse(spec).and_then(|spec| {
-                    native::review(&spec, &checkout, plan_prompt(&split), &log, timeout)
-                        .map(|said| parse_parts(&said))
+                    // The planner is not a task: a quota stop is reported as an error here.
+                    native::review(
+                        &spec,
+                        &checkout,
+                        plan_prompt(&split),
+                        &log,
+                        timeout,
+                        &native::Resume::default(),
+                    )
+                    .map(|said| parse_parts(&said))
+                    .map_err(|e| e.message())
                 })
             } else if let Some(command) = split.planner.strip_prefix("test:") {
                 let plan_file = evidence.join("plan.json");

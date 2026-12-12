@@ -3432,7 +3432,31 @@
             "run_requested_changes": "Requested changes",
             "run_asked_user": "Asked",
             "run_error": "No verdict",
-            "run_superseded": "Superseded by a new delivery"
+            "run_superseded": "Superseded by a new delivery",
+            "status_quota_paused": "Paused by quota",
+            "role_status_quota_paused": "Paused by quota"
+        },
+        "quota": {
+            "title": "Paused by quota ({{count}})",
+            "ran_out": "The {{service}} quota{{account}} ran out",
+            "renews_at": "Renews at {{time}}. The task resumes on this account by itself.",
+            "next_check": "No renewal time reported. Next check at {{time}}.",
+            "kept": "Attempt {{attempt}} continues where it stopped · HEAD {{sha}}",
+            "resume_now": "Resume now",
+            "use_account": "Activate this account and resume",
+            "pick_account": "Another {{service}} account",
+            "use_api": "Continue with the API key",
+            "resumed": "Task resumed",
+            "settings": "When the quota runs out",
+            "settings_hint": "The task pauses where it is, without spending an attempt, and resumes when the same account's quota renews. The app never switches accounts by itself. The API key reserve is optional, uses your paid key (pay per use) and only applies if you turn it on.",
+            "recheck": "Without a renewal time, check every (min)",
+            "reserve": "API key reserve: {{service}}",
+            "reserve_on": "Use the key when the quota runs out",
+            "key_saved": "Key saved (encrypted)",
+            "key_placeholder": "Paste the API key",
+            "save": "Save",
+            "remove_key": "Remove key",
+            "saved": "Settings saved"
         }
     },
     "ui_generator": {

@@ -5,8 +5,9 @@ import { showToast } from '../components/common/ToastContainer';
 
 import {
   ACTIVE, STAGE_STYLE, call, short,
-  type NextAction, type Project, type Question, type TaskView,
+  type NextAction, type PausedTask, type Project, type Question, type TaskView,
 } from './orchestration/shared';
+import { QuotaPauses, QuotaSettings } from './orchestration/QuotaPauses';
 import CompareAgents from './orchestration/CompareAgents';
 import Teams from './orchestration/Teams';
 import { PendingQuestions, QuestionCard } from './orchestration/Questions';
@@ -40,6 +41,7 @@ function Orchestration() {
     return saved && VIEWS.includes(saved) ? saved : 'tasks';
   });
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [paused, setPaused] = useState<PausedTask[]>([]);
   const [actor, setActor] = useState(() => localStorage.getItem('orq_actor') || 'operador');
   const [projectForm, setProjectForm] = useState({
     name: '', repoPath: '', baseRef: 'HEAD', verifyCommand: '', executorCommand: '',
@@ -48,10 +50,11 @@ function Orchestration() {
 
   const refresh = useCallback(async () => {
     try {
-      const list = await call<{ projects: Project[]; tasks: TaskView[]; questions?: Question[] }>({ action: 'list' });
+      const list = await call<{ projects: Project[]; tasks: TaskView[]; questions?: Question[]; quotaPaused?: PausedTask[] }>({ action: 'list' });
       setProjects(list.projects);
       setTasks(list.tasks);
       setQuestions(list.questions || []);
+      setPaused(list.quotaPaused || []);
       if (selectedId) {
         setDetail(await call<TaskView>({ action: 'get_task', taskId: selectedId }));
       }
@@ -63,9 +66,11 @@ function Orchestration() {
   useEffect(() => { refresh(); }, [refresh]);
 
   const anyActive = tasks.some(task => ACTIVE.includes(task.stage));
+  const anyPaused = paused.length > 0;
   useEffect(() => {
-    if (!anyActive) return;
-    const timer = setInterval(refresh, 1500);
+    if (!anyActive && !anyPaused) return;
+    // Paused tasks resume by themselves when the quota renews: keep the list fresh, slowly.
+    const timer = setInterval(refresh, anyActive ? 1500 : 30000);
     return () => clearInterval(timer);
   }, [anyActive, refresh]);
 
@@ -102,6 +107,8 @@ function Orchestration() {
         return run({ ...base, action: 'pick_winner', comparisonId: a.comparisonId, sha: a.sha });
       case 'answer_question':
         return undefined; // answered on the question card
+      case 'resume_quota':
+        return run({ ...base, action: 'resume_quota' }, t('orchestration.quota.resumed'));
       default:
         return run({ ...base, action: a.action });
     }
@@ -153,6 +160,8 @@ function Orchestration() {
           onAnswer={(q, answer) => run({ action: 'answer_question', taskId: q.taskId, questionId: q.id, answer, actor }, t('orchestration.questions.sent'))}
         />
 
+        <QuotaPauses paused={paused} actor={actor} onChanged={refresh} />
+
         {view === 'compare' ? (
           <CompareAgents projects={projects} actor={actor} />
         ) : view === 'teams' ? (
@@ -191,6 +200,8 @@ function Orchestration() {
                 </button>
               </div>
             </details>
+
+            <QuotaSettings />
 
             {projects.length > 0 && (
               <div className="bg-white dark:bg-base-100 rounded-xl p-4 shadow-sm border border-gray-100 dark:border-base-200 space-y-2">

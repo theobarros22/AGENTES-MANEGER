@@ -184,6 +184,7 @@ fn team_status(team: &Team, task: &Task) -> &'static str {
         Stage::Blocked => "blocked",
         Stage::Uncertain => "uncertain",
         Stage::Discarded => "discarded",
+        Stage::QuotaPaused => "quota_paused",
     }
 }
 
@@ -193,6 +194,11 @@ fn holder(team: &Team, task: &Task) -> String {
         Stage::Queued | Stage::Running | Stage::Fixing | Stage::Uncertain => {
             team.roles[0].label.clone()
         }
+        Stage::QuotaPaused => task
+            .open_pause()
+            .and_then(|p| team.roles.get(p.role_index))
+            .map(|r| format!("{} (pausado por cota)", r.label))
+            .unwrap_or_default(),
         Stage::Verifying => "Verificação".into(),
         Stage::TeamReview => team
             .runs
@@ -219,6 +225,11 @@ fn pipeline(team: &Team, task: &Task) -> Value {
                 match task.stage {
                     Stage::Queued => "pending",
                     Stage::Running | Stage::Fixing | Stage::Uncertain => "working",
+                    Stage::QuotaPaused
+                        if task.open_pause().map(|p| p.role_index) == Some(0) =>
+                    {
+                        "quota_paused"
+                    }
                     Stage::WaitingUser
                         if task.open_question().map(|q| q.role_index) == Some(0) =>
                     {
@@ -238,6 +249,7 @@ fn pipeline(team: &Team, task: &Task) -> Value {
                         RoleRunStatus::AskedUser => "asked_user",
                         RoleRunStatus::Error => "error",
                         RoleRunStatus::Superseded => "pending",
+                        RoleRunStatus::QuotaPaused => "quota_paused",
                     },
                 }
             };
@@ -280,6 +292,8 @@ fn verdict_from_file(path: &Path, exit_code: Option<i32>, log_tail: &str) -> Ver
             } else {
                 notes
             }),
+            // Simulated reviewer whose account ran out: {"verdict": "quota_exhausted", ...}.
+            "quota_exhausted" => Verdict::Quota(super::quota::hit_from(&v)),
             "ask_user" => match question_from(&v) {
                 Some((q, o)) => Verdict::Ask(q, o),
                 None => Verdict::Error("Pergunta sem texto no parecer".into()),
@@ -312,7 +326,8 @@ fn verdict_from_text(said: &str) -> Verdict {
     }
 }
 
-enum Verdict {
+pub(super) enum Verdict {
+    Quota(native::QuotaHit),
     Approve(String),
     Changes(String),
     Ask(String, Vec<String>),
@@ -596,14 +611,19 @@ impl Orchestrator {
             let verdict = if let Some(spec) = role.executor.strip_prefix("native:") {
                 let spec = native::parse(spec)?;
                 let diff = std::fs::read_to_string(&diff_ref).unwrap_or_default();
-                let said = native::review(
+                let resume = self.resume_for(task, run.attempt, run.role_index);
+                match native::review(
                     &spec,
                     &checkout,
                     role_prompt(team, role, &run.sha, &diff, &answers),
                     &log,
                     timeout,
-                )?;
-                verdict_from_text(&said)
+                    &resume,
+                ) {
+                    Ok(said) => verdict_from_text(&said),
+                    Err(native::RunError::Quota(hit)) => return Ok(Verdict::Quota(hit)),
+                    Err(native::RunError::Failed(e)) => return Err(e),
+                }
             } else if let Some(command) = role.executor.strip_prefix("test:") {
                 let verdict_file = evidence.join("verdict.json");
                 let envs = [
@@ -616,6 +636,10 @@ impl Orchestrator {
                     ("ORQ_VERDICT", verdict_file.to_string_lossy().into_owned()),
                     ("ORQ_EVIDENCE_DIR", evidence.to_string_lossy().into_owned()),
                     ("ORQ_ANSWERS", answers.clone()),
+                    (
+                        "ORQ_RESUME_MODE",
+                        super::quota::resume_mode(task, run.attempt, run.role_index),
+                    ),
                 ];
                 let r = git::run_shell(command, &checkout, &envs, &log, timeout)?;
                 if r.timed_out {
@@ -679,11 +703,20 @@ impl Orchestrator {
             let _ = self.persist(&state);
             return;
         }
+        if let Verdict::Quota(hit) = verdict {
+            state.teams[ti].runs[ri].status = RoleRunStatus::QuotaPaused;
+            state.teams[ti].runs[ri].notes = native::quota_reason(&hit);
+            state.teams[ti].runs[ri].finished_at = Some(now());
+            drop(state);
+            self.on_quota_locked(&task_id, run.attempt, run.role_index, Some(run.sha), hit);
+            return;
+        }
         let (status, notes) = match &verdict {
             Verdict::Approve(n) => (RoleRunStatus::Approved, n.clone()),
             Verdict::Changes(n) => (RoleRunStatus::RequestedChanges, n.clone()),
             Verdict::Ask(q, _) => (RoleRunStatus::AskedUser, q.clone()),
             Verdict::Error(e) => (RoleRunStatus::Error, e.clone()),
+            Verdict::Quota(_) => unreachable!("handled above"),
         };
         {
             let r = &mut state.teams[ti].runs[ri];
@@ -738,6 +771,7 @@ impl Orchestrator {
                 );
                 let _ = self.persist(&state);
             }
+            Verdict::Quota(_) => {}
             Verdict::Error(e) => {
                 let reason = format!("{label} não deu parecer sobre o SHA {s}: {e}");
                 Self::transition(

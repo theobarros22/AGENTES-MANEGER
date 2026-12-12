@@ -17,6 +17,9 @@ import time
 import uuid
 
 PROVIDERS = ('claude', 'codex')
+# `api_key`: the user's own paid API key, used only when they turned the reserve on.
+AUTH_MODES = ('subscription', 'api_key')
+API_KEY_ENV = {'claude': 'ANTHROPIC_API_KEY', 'codex': 'CODEX_API_KEY'}
 CONTINUE = ('Continue the interrupted task from the persisted conversation. First inspect the '
             'current workspace and completed tool results. Do not repeat completed actions or '
             'restart the original task. If an action outcome is uncertain, verify it before proceeding.')
@@ -75,6 +78,13 @@ class Store:
             if 'edits' not in columns:
                 # Tasks from the orchestration may let Claude Code edit files in their own worktree.
                 db.execute('ALTER TABLE jobs ADD COLUMN edits INTEGER NOT NULL DEFAULT 0')
+            # Quota pause/resume (orchestration): when the subscription limit renews, which
+            # conversation to continue and whether the job runs on the user's paid API key.
+            for column, ddl in (('quota_resets_at', 'REAL'), ('resume_session', 'TEXT'),
+                    ('resume_profile', 'TEXT'),
+                    ('auth_mode', "TEXT NOT NULL DEFAULT 'subscription'")):
+                if column not in columns:
+                    db.execute(f'ALTER TABLE jobs ADD COLUMN {column} {ddl}')
             # One active account per service: deactivate extra profiles left by older versions.
             db.execute('''UPDATE profiles SET enabled=0 WHERE enabled=1 AND rowid NOT IN (
                 SELECT MIN(rowid) FROM profiles WHERE enabled=1 GROUP BY provider)''')
@@ -136,7 +146,8 @@ class Store:
         active = [p for p in self.profiles(provider) if p['enabled']]
         return active[0] if active else None
 
-    def create_job(self, provider, model, cwd, prompt, edits=False):
+    def create_job(self, provider, model, cwd, prompt, edits=False, resume_session=None,
+                   resume_profile=None, auth_mode='subscription'):
         if not isinstance(cwd, str) or not cwd.strip() or not Path(cwd).is_absolute():
             raise ValueError('Selecione uma pasta de trabalho existente pelo caminho absoluto')
         path = Path(cwd).resolve()
@@ -146,11 +157,18 @@ class Store:
             raise ValueError('Informe o identificador exato do modelo nativo')
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100_000:
             raise ValueError('Informe uma tarefa de até 100.000 caracteres')
+        if auth_mode not in AUTH_MODES:
+            raise ValueError('Modo de autenticação inválido')
+        if resume_session is not None and not valid_session(resume_session):
+            raise ValueError('Sessão de retomada inválida')
+        if resume_profile is not None and not re.fullmatch(r'[0-9a-f]{32}', str(resume_profile)):
+            raise ValueError('Conta de retomada inválida')
         jid = uuid.uuid4().hex
         with self.db() as db:
-            db.execute('INSERT INTO jobs(id,provider,model,cwd,prompt,status,created,edits) '
-                'VALUES(?,?,?,?,?,?,?,?)', (jid, provider, model, str(path), prompt, 'queued', time.time(),
-                1 if edits is True else 0))
+            db.execute('INSERT INTO jobs(id,provider,model,cwd,prompt,status,created,edits,'
+                'resume_session,resume_profile,auth_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (jid, provider, model, str(path), prompt, 'queued', time.time(),
+                1 if edits is True else 0, resume_session, resume_profile, auth_mode))
         return self.job(jid)
 
     def job(self, jid):
@@ -165,7 +183,7 @@ class Store:
             return [dict(r) for r in db.execute('SELECT * FROM jobs ORDER BY created DESC LIMIT 30')]
 
     def update_job(self, jid, **fields):
-        allowed = {'status', 'profile_id', 'session_id', 'cancel'}
+        allowed = {'status', 'profile_id', 'session_id', 'cancel', 'quota_resets_at'}
         if not fields or not set(fields) <= allowed:
             raise ValueError('Campos de tarefa inválidos')
         with self.db() as db:
@@ -201,7 +219,7 @@ class Store:
             pass  # A worker really is active; leave its state alone.
 
 
-def native_env(profile, parent=None):
+def native_env(profile, parent=None, api_key=None):
     env = dict(os.environ if parent is None else parent)
     for name in list(env):
         upper = name.upper()
@@ -210,6 +228,9 @@ def native_env(profile, parent=None):
             env.pop(name)
     # Set only the corresponding native home; no API gateway or credential injection.
     env['CODEX_HOME' if profile['provider'] == 'codex' else 'CLAUDE_CONFIG_DIR'] = profile['home']
+    if api_key:
+        # Only for the reserve the user turned on: their own key, official endpoint, own home.
+        env[API_KEY_ENV[profile['provider']]] = api_key
     return env
 
 
@@ -253,8 +274,11 @@ def run_args(provider, model, prompt, session_id, edits=False):
     return args
 
 
-def validate_native_routes(profile, cwd):
-    """Fail closed if settings would silently replace the subscription provider."""
+def validate_native_routes(profile, cwd, api_mode=False):
+    """Fail closed if settings would silently replace the subscription provider.
+
+    In `api_mode` (the paid-key reserve) the key itself is expected; only a redirected
+    endpoint or another provider is refused."""
     if profile['provider'] == 'claude':
         files = [Path(profile['home']) / 'settings.json']
         project = Path(cwd)
@@ -272,7 +296,8 @@ def validate_native_routes(profile, cwd):
             if not isinstance(env, dict):
                 raise ValueError('Configuração do provedor inválida')
             endpoint = env.get('ANTHROPIC_BASE_URL', 'https://api.anthropic.com')
-            alternate = bool(data.get('apiKeyHelper') or data.get('forceLoginMethod') == 'console')
+            alternate = bool(data.get('apiKeyHelper') or
+                (data.get('forceLoginMethod') == 'console' and not api_mode))
             alternate |= any(env.get(key) for key in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'))
             alternate |= any(str(env.get(key, '')).lower() not in ('', '0', 'false') for key in (
                 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'))
@@ -310,6 +335,44 @@ def quota_exhausted(provider, event):
             return (isinstance(info, dict) and info.get('status') == 'rejected'
                 and info.get('rateLimitType') in ('five_hour', 'seven_day', 'seven_day_sonnet', 'seven_day_opus'))
     return False
+
+
+def quota_reset_at(provider, event, now=None):
+    """Epoch seconds at which the exhausted limit renews, when the native client says so."""
+    now = time.time() if now is None else now
+    def plausible(value):
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        if value > 1e12:  # milliseconds
+            value /= 1000
+        return value if now - 60 < value < now + 31 * 86400 else None
+    if provider == 'claude' and event.get('type') == 'rate_limit_event':
+        info = event.get('rate_limit_info', {})
+        if isinstance(info, dict):
+            return plausible(info.get('resetsAt'))
+        return None
+    if provider == 'codex' and event.get('type') in ('turn.failed', 'error'):
+        error = event.get('error', event)
+        if not isinstance(error, dict):
+            return None
+        for key in ('resets_at', 'reset_at'):
+            if error.get(key) is not None:
+                return plausible(error.get(key))
+        for key in ('resets_in_seconds', 'reset_in_seconds'):
+            if error.get(key) is not None:
+                try:
+                    return plausible(now + float(error.get(key)))
+                except (TypeError, ValueError):
+                    return None
+        msg = str(error.get('message', '')).lower()
+        match = re.search(r'try again in\s+(?:(\d+)\s*days?)?[\s,]*(?:(\d+)\s*hours?)?[\s,]*'
+            r'(?:and\s+)?(?:(\d+)\s*min(?:ute)?s?)?', msg)
+        if match and any(match.groups()):
+            d, h, mi = (int(x or 0) for x in match.groups())
+            return plausible(now + d * 86400 + h * 3600 + mi * 60)
+    return None
 
 
 def valid_session(sid):
@@ -369,7 +432,18 @@ def own_child_tree(child):
         process = kernel.OpenProcess(0x0101, False, child.pid)
         try:
             if not handle or not process or not kernel.AssignProcessToJobObject(handle, process):
-                raise ctypes.WinError(ctypes.get_last_error())
+                error = ctypes.get_last_error()
+                try:
+                    child.wait(timeout=.5)
+                except subprocess.TimeoutExpired:
+                    pass
+                if child.poll() is not None:
+                    # A client that already exited cannot join the job (ACCESS_DENIED): there is
+                    # no process tree left to own, and its output is still in the pipes.
+                    if handle:
+                        kernel.CloseHandle(handle)
+                    return
+                raise ctypes.WinError(error)
             class BasicLimits(ctypes.Structure):
                 _fields_ = [('per_process', ctypes.c_longlong), ('per_job', ctypes.c_longlong),
                     ('flags', wintypes.DWORD), ('minimum_working_set', ctypes.c_size_t),
@@ -430,12 +504,22 @@ def event_summary(event):
     return ''
 
 
-def run_attempt(store, job, profile, command, sid, timeout):
+def api_profile(store, provider):
+    """Separate home for runs on the user's paid API key: never a subscription profile."""
+    home = store.root / 'api' / provider
+    private_dir(home)
+    if provider == 'codex' and not (home / 'config.toml').exists():
+        (home / 'config.toml').write_text('model_provider = "openai"\n', encoding='utf-8')
+    return {'id': 'api-' + provider, 'provider': provider, 'label': 'Chave de API (cobrança por uso)',
+        'home': str(home)}
+
+
+def run_attempt(store, job, profile, command, sid, timeout, api_key=None):
     provider = job['provider']
     text = CONTINUE if sid else job['prompt']
     opts = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session': True}
     child = subprocess.Popen(command + run_args(provider, job['model'], text, sid, bool(job.get('edits'))),
-        cwd=job['cwd'], env=native_env(profile), stdin=subprocess.PIPE,
+        cwd=job['cwd'], env=native_env(profile, api_key=api_key), stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         encoding='utf-8', errors='replace', **opts)
     try:
@@ -482,6 +566,7 @@ def run_attempt(store, job, profile, command, sid, timeout):
     writer = threading.Thread(target=send_input, daemon=True)
     writer.start()
     exhausted, completed, failed, end_reason = False, False, False, None
+    resets_at = None
     opened = 2
     began = time.monotonic()
     try:
@@ -520,6 +605,7 @@ def run_attempt(store, job, profile, command, sid, timeout):
                 sid = candidate
                 store.update_job(job['id'], session_id=sid)
             exhausted |= quota_exhausted(provider, event)
+            resets_at = quota_reset_at(provider, event) or resets_at
             if typ == 'turn.completed' or (typ == 'result' and event.get('subtype') == 'success' and not event.get('is_error')):
                 completed = True
                 failed = False
@@ -536,6 +622,8 @@ def run_attempt(store, job, profile, command, sid, timeout):
         if completed and not failed and code == 0:
             return 'completed', sid
         if exhausted:
+            if resets_at:
+                store.update_job(job['id'], quota_resets_at=resets_at)
             return 'quota', sid
         return 'failed', sid
     finally:
@@ -546,7 +634,7 @@ def run_attempt(store, job, profile, command, sid, timeout):
         writer.join(timeout=1)
 
 
-def run_job(store, jid, executables=None, timeout=3600):
+def run_job(store, jid, executables=None, timeout=3600, api_key=None):
     try:
         with worker_lock(store.root):
             job = store.job(jid)
@@ -556,6 +644,9 @@ def run_job(store, jid, executables=None, timeout=3600):
             began = time.monotonic()
             try:
                 command = (executables or {}).get(job['provider']) or find_cli(job['provider'])
+                if job.get('auth_mode') == 'api_key':
+                    run_api_job(store, job, command, api_key, timeout - (time.monotonic() - began))
+                    return
                 profile = store.active_profile(job['provider'])
                 if profile is None:
                     store.log(jid, 'status', 'Nenhuma conta ativa neste serviço. Ative uma conta e tente de novo.')
@@ -570,7 +661,17 @@ def run_job(store, jid, executables=None, timeout=3600):
                 validate_native_routes(profile, job['cwd'])
                 store.update_job(jid, profile_id=profile['id'])
                 store.log(jid, 'status', f'Conta: {profile["label"]} | modelo: {job["model"]}')
-                status, _sid = run_attempt(store, job, profile, command, None,
+                sid = None
+                if job.get('resume_session'):
+                    # The conversation lives in the home of the account that ran out. Continue it
+                    # only on that same account; another account starts from the worktree state.
+                    if job.get('resume_profile') == profile['id']:
+                        sid = job['resume_session']
+                        store.log(jid, 'status', 'Retomando a conversa pausada pela cota.')
+                    else:
+                        store.log(jid, 'status', 'Conta diferente da que pausou: recomeçando a conversa '
+                            'a partir dos arquivos da pasta de trabalho.')
+                status, _sid = run_attempt(store, job, profile, command, sid,
                     max(.01, timeout - (time.monotonic() - began)))
                 store.update_job(jid, status=status)
                 if status == 'quota':
@@ -584,6 +685,25 @@ def run_job(store, jid, executables=None, timeout=3600):
     except OSError:
         store.update_job(jid, status='busy')
         store.log(jid, 'error', 'Já existe uma tarefa supervisionada em execução.')
+
+
+def run_api_job(store, job, command, api_key, timeout):
+    jid = job['id']
+    if not isinstance(api_key, str) or not api_key.strip():
+        store.log(jid, 'error', 'Chave de API da reserva não recebida.')
+        store.update_job(jid, status='failed')
+        return
+    profile = api_profile(store, job['provider'])
+    validate_native_routes(profile, job['cwd'], api_mode=True)
+    store.update_job(jid, profile_id=profile['id'])
+    store.log(jid, 'status', f'Reserva: chave de API (cobrança por uso) | modelo: {job["model"]}')
+    status, _sid = run_attempt(store, job, profile, command, None, max(.01, timeout),
+        api_key=api_key.strip())
+    # A limit on the paid key is not a subscription quota: report it as a failure.
+    store.update_job(jid, status='completed' if status == 'completed' else
+        ('failed' if status == 'quota' else status))
+    if status != 'completed':
+        store.log(jid, 'error', 'A execução pela chave de API não terminou. Confira saldo, limites e modelo.')
 
 
 def auth_status(profile, timeout=30):
@@ -611,14 +731,20 @@ def login(profile):
     return subprocess.Popen(find_cli(profile['provider']) + args, env=native_env(profile), **opts)
 
 
-def start_worker(store, jid):
+def start_worker(store, jid, api_key=None):
     opts = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session': True}
     # pythonw is valid for the GUI, but workers use python.exe for reliable stdio handles.
     executable = Path(sys.executable)
     if executable.name.lower() == 'pythonw.exe':
         executable = executable.with_name('python.exe')
-    return subprocess.Popen([str(executable), str(Path(__file__).resolve()), '--data', str(store.root),
-        'worker', jid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **opts)
+    worker = subprocess.Popen([str(executable), str(Path(__file__).resolve()), '--data', str(store.root),
+        'worker', jid], stdin=subprocess.PIPE if api_key else subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **opts)
+    if api_key:
+        # The key goes through the pipe only: never argv, environment of the bridge or the database.
+        worker.stdin.write(api_key.encode('utf-8'))
+        worker.stdin.close()
+    return worker
 
 
 # ---------------------------------------------------------------------------
@@ -841,16 +967,28 @@ def bridge(store, request):
         store.update_profile(request.get('id'), enabled=enabled)
         return {'saved': True}
     if action == 'run':
+        auth_mode = request.get('auth') or 'subscription'
+        api_key = request.get('apiKey') if auth_mode == 'api_key' else None
+        if auth_mode == 'api_key' and (not isinstance(api_key, str) or not 8 <= len(api_key.strip()) <= 400):
+            raise ValueError('Chave de API da reserva ausente ou inválida')
         job = store.create_job(request.get('provider'), request.get('model'),
-            request.get('cwd'), request.get('prompt'), edits=request.get('edits') is True)
+            request.get('cwd'), request.get('prompt'), edits=request.get('edits') is True,
+            resume_session=request.get('resumeSession') or None,
+            resume_profile=request.get('resumeProfile') or None, auth_mode=auth_mode)
         try:
-            start_worker(store, job['id'])
+            start_worker(store, job['id'], api_key)
         except Exception:
             store.update_job(job['id'], status='failed')
             raise
         return {'id': job['id']}
     if action == 'job':
-        return store.job(request.get('id'))
+        job = store.job(request.get('id'))
+        if job.get('profile_id'):
+            try:
+                job['profile_label'] = store.profile(job['profile_id'])['label']
+            except ValueError:
+                job['profile_label'] = 'Chave de API' if str(job['profile_id']).startswith('api-') else ''
+        return job
     if action == 'cancel':
         store.cancel(request.get('id'))
         return {'cancelled': True}
@@ -900,7 +1038,10 @@ def main():
     elif action == 'status':
         print(json.dumps(store.job(args.id), ensure_ascii=False, indent=2))
     elif action == 'worker':
-        run_job(store, args.id)
+        api_key = None
+        if store.job(args.id).get('auth_mode') == 'api_key':
+            api_key = sys.stdin.read(401).strip()
+        run_job(store, args.id, api_key=api_key)
     elif action == 'run':
         job = store.create_job(args.provider, args.model, args.cwd, args.prompt)
         run_job(store, job['id'])

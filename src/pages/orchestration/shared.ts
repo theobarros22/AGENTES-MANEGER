@@ -3,7 +3,7 @@ import { request as invoke } from '../../utils/request';
 export type Stage =
   | 'queued' | 'running' | 'verifying' | 'in_review' | 'fixing'
   | 'ready' | 'integrated' | 'uncertain' | 'blocked' | 'discarded'
-  | 'team_review' | 'waiting_user';
+  | 'team_review' | 'waiting_user' | 'quota_paused';
 
 export interface Project {
   id: string;
@@ -38,7 +38,7 @@ export interface Delivery {
 }
 
 export interface NextAction {
-  action: 'start' | 'deliver' | 'retry' | 'decide' | 'integrate' | 'pick_winner' | 'retry_role' | 'answer_question';
+  action: 'start' | 'deliver' | 'retry' | 'decide' | 'integrate' | 'pick_winner' | 'retry_role' | 'answer_question' | 'resume_quota';
   comparisonId?: string;
   questionId?: string;
   label: string;
@@ -66,6 +66,7 @@ export interface TaskView {
   teamId?: string;
   splitId?: string;
   questions?: Question[];
+  quotaPauses?: QuotaPause[];
   createdAt?: number;
   updatedAt?: number;
   decisions: { id: string; sha: string; actor: string; choice: string; at: number }[];
@@ -96,6 +97,37 @@ export interface Question {
   teamId?: string | null;
 }
 
+/** Resume point of a task stopped because its agent's account ran out of quota. */
+export interface QuotaPause {
+  id: string;
+  service: string;
+  accountId: string | null;
+  accountLabel: string;
+  resume: Stage;
+  attempt: number;
+  roleIndex: number;
+  sha: string | null;
+  headSha: string | null;
+  sessionId: string | null;
+  resetsAt: number | null;
+  nextCheckAt: number;
+  checks: number;
+  message: string;
+  pausedAt: number;
+  resumedAt: number | null;
+  resumedBy: string | null;
+  resumedWith: string | null;
+}
+
+/** Entry of `list.quotaPaused`. */
+export interface PausedTask {
+  taskId: string;
+  title: string;
+  teamId?: string | null;
+  comparisonId?: string | null;
+  pause: QuotaPause;
+}
+
 export const STAGE_STYLE: Record<Stage, string> = {
   queued: 'bg-gray-100 text-gray-700 dark:bg-base-300 dark:text-gray-300',
   running: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
@@ -109,6 +141,7 @@ export const STAGE_STYLE: Record<Stage, string> = {
   discarded: 'bg-gray-100 text-gray-500 line-through dark:bg-base-300 dark:text-gray-500',
   team_review: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300',
   waiting_user: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+  quota_paused: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
 };
 
 export const ACTIVE: Stage[] = ['running', 'verifying', 'team_review'];

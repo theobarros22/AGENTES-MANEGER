@@ -146,11 +146,21 @@ if mode == 'claude_quota':
         assert (folder / (sid + '.jsonl')).exists(), 'missing Claude transcript'
     print(json.dumps({'type':'system','subtype':'init','session_id':sid}), flush=True)
     if not resuming:
+        print(json.dumps({'type':'rate_limit_event','rate_limit_info':{'status':'rejected',
+            'rateLimitType':'five_hour','resetsAt':int(time.time())+3600}}), flush=True)
         print(json.dumps({'type':'assistant','error':'rate_limit','message':{'content':[{'type':'text','text':"You've hit your limit"}]}}), flush=True)
         print(json.dumps({'type':'result','is_error':True,'subtype':'error_during_execution'}), flush=True)
         sys.exit(1)
     print(json.dumps({'type':'result','is_error':False,'subtype':'success','result':'Claude resumed'}), flush=True)
     sys.exit(0)
+if mode == 'api_key':
+    ok = (os.environ.get('CODEX_API_KEY') == 'sk-test-reserva-123'
+          and home.parts[-2:] == ('api', 'codex') and not os.environ.get('OPENAI_API_KEY'))
+    if not ok:
+        print('diag', bool(os.environ.get('CODEX_API_KEY')), home.parts[-2:],
+              bool(os.environ.get('OPENAI_API_KEY')), file=sys.stderr, flush=True)
+    print(json.dumps({'type':'turn.completed' if ok else 'turn.failed','usage':{}}), flush=True)
+    sys.exit(0 if ok else 1)
 if mode == 'quota_no_session':
     print(json.dumps({'type':'turn.failed','error':{'message':"You've hit your usage limit"}}), flush=True)
     sys.exit(1)
@@ -309,6 +319,74 @@ sys.exit(1)
         j = self.job()
         m.run_job(self.store, j['id'], {'codex': self.fake_client('success_then_error')}, timeout=5)
         self.assertEqual(self.store.job(j['id'])['status'], 'failed')
+
+    def test_quota_records_when_the_limit_renews(self):
+        self.profile('claude')
+        j = self.job('claude')
+        m.run_job(self.store, j['id'], {'claude': self.fake_client('claude_quota')}, timeout=5)
+        result = self.store.job(j['id'])
+        self.assertEqual(result['status'], 'quota')
+        self.assertAlmostEqual(result['quota_resets_at'], time.time() + 3600, delta=30)
+        self.assertEqual(result['session_id'], '11111111-1111-4111-8111-111111111111')
+
+    def test_reset_time_parsing_ignores_implausible_values(self):
+        now = 1_800_000_000
+        ev = lambda **e: {'type': 'turn.failed', 'error': e}
+        self.assertEqual(m.quota_reset_at('codex', ev(message="You've hit your usage limit. "
+            'Try again in 2 hours 5 minutes.'), now), now + 7500)
+        self.assertEqual(m.quota_reset_at('codex', ev(message='x', resets_in_seconds=60), now), now + 60)
+        self.assertEqual(m.quota_reset_at('claude', {'type': 'rate_limit_event',
+            'rate_limit_info': {'resetsAt': (now + 10) * 1000}}, now), now + 10)
+        self.assertIsNone(m.quota_reset_at('claude', {'type': 'rate_limit_event',
+            'rate_limit_info': {'resetsAt': now + 400 * 86400}}, now))
+        self.assertIsNone(m.quota_reset_at('codex', ev(message='connection reset'), now))
+
+    def test_resume_continues_the_paused_conversation_on_the_same_account(self):
+        a = self.profile('claude')
+        first = self.job('claude')
+        m.run_job(self.store, first['id'], {'claude': self.fake_client('claude_quota')}, timeout=5)
+        sid = self.store.job(first['id'])['session_id']
+        again = self.store.create_job('claude', 'native-original-model', str(self.cwd), 'ORIGINAL PROMPT',
+            resume_session=sid, resume_profile=a['id'])
+        m.run_job(self.store, again['id'], {'claude': self.fake_client('claude_quota')}, timeout=5)
+        result = self.store.job(again['id'])
+        self.assertEqual(result['status'], 'completed')
+        self.assertIn('Retomando a conversa', result['output'])
+
+    def test_resume_on_another_account_starts_fresh_and_never_switches_by_itself(self):
+        a = self.profile('claude')
+        b = self.profile('claude', 'B')
+        first = self.job('claude')
+        m.run_job(self.store, first['id'], {'claude': self.fake_client('claude_quota')}, timeout=5)
+        sid = self.store.job(first['id'])['session_id']
+        # The user activated B by hand; the supervisor does not resume A's conversation there.
+        self.store.update_profile(b['id'], enabled=True)
+        again = self.store.create_job('claude', 'native-original-model', str(self.cwd), 'ORIGINAL PROMPT',
+            resume_session=sid, resume_profile=a['id'])
+        m.run_job(self.store, again['id'], {'claude': self.fake_client('claude_quota')}, timeout=5)
+        result = self.store.job(again['id'])
+        self.assertEqual(result['profile_id'], b['id'])
+        self.assertIn('Conta diferente', result['output'])
+        self.assertEqual(result['status'], 'quota')
+
+    def test_api_key_reserve_uses_own_home_and_key_only_in_the_child(self):
+        self.profile()
+        j = self.store.create_job('codex', 'gpt-x', str(self.cwd), 'tarefa', auth_mode='api_key')
+        m.run_job(self.store, j['id'], {'codex': self.fake_client('api_key')}, timeout=5,
+            api_key='sk-test-reserva-123')
+        result = self.store.job(j['id'])
+        self.assertEqual(result['status'], 'completed', result['output'])
+        self.assertEqual(result['profile_id'], 'api-codex')
+        with self.store.db() as db:
+            dump = '\n'.join(str(tuple(r)) for t in ('jobs', 'events') for r in db.execute(f'SELECT * FROM {t}'))
+        self.assertNotIn('sk-test-reserva-123', dump)
+
+    def test_api_key_reserve_requires_the_key(self):
+        with self.assertRaises(ValueError):
+            m.bridge(self.store, {'action': 'run', 'provider': 'codex', 'model': 'gpt-x',
+                'cwd': str(self.cwd), 'prompt': 'x', 'auth': 'api_key'})
+        with self.assertRaises(ValueError):
+            self.store.create_job('codex', 'gpt-x', str(self.cwd), 'x', auth_mode='outra')
 
 
 class AccountOverviewTests(unittest.TestCase):
