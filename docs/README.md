@@ -18,6 +18,7 @@ This folder contains developer-focused documentation (architecture, implementati
 
 ## Agent Integrations
 - [Central: projetos, conversas e conexões (pt-BR)](CENTRAL.md) — página única para pedir aos modelos, abrir projetos e logar no GitHub.
+- [Avisos no celular (pt-BR)](AVISOS_CELULAR.md) — status das tarefas dos agentes por Telegram ou ntfy; passo a passo para criar o bot.
 - [AgentsRoom research and AGENTES-MANEGER orchestration plan (pt-BR)](AGENTSROOM_ORCHESTRATION_PLAN.md) — implementation reference for project queues, worktrees, verified handoffs, and review.
 - [Gerador de UI (integração do open-lovable, pt-BR)](GERADOR_DE_UI.md) — página que gera e clona interfaces usando o gateway local, o que exige conta paga e próximos passos.
 - [REA nos agentes do projeto (pt-BR)](REA.md) — servidor MCP de engenharia reversa registrado em `.mcp.json`, requisitos e uso responsável.

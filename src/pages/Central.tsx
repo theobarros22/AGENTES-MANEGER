@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, ArrowUp, Bot, FolderGit2, Github, Home, Link2, MessageSquare, Network, Plus, Users, Wand2, Workflow } from 'lucide-react';
+import { Activity, ArrowUp, Bot, FolderGit2, Github, Home, Link2, MessageSquare, Network, Plus, Smartphone, Users, Wand2, Workflow } from 'lucide-react';
 import { useProxyModels } from '../hooks/useProxyModels';
 import ChatPanel from './central/ChatPanel';
 import ProjectsPanel from './central/ProjectsPanel';
 import ConnectionsPanel from './central/ConnectionsPanel';
+import NotificationsPanel from './central/NotificationsPanel';
 import AgentPanel from './central/AgentPanel';
 import { central, Conversation, errorText, formatTokens, Overview, timeAgo } from './central/api';
 import { CENTRAL_TOOLS, CentralTool, isToolAvailable } from './central/modules';
 
-type View = 'home' | 'chat' | 'agent' | 'projects' | 'connections';
+type View = 'home' | 'chat' | 'agent' | 'projects' | 'connections' | 'notify';
 
 const TOOL_ICONS: Record<CentralTool['icon'], typeof Bot> = {
     bot: Bot, workflow: Workflow, wand: Wand2, users: Users, network: Network, activity: Activity,
@@ -96,6 +97,7 @@ export default function Central() {
         { id: 'agent' as View, label: t('central.nav.agent', 'Agentes trabalhando'), hint: t('central.nav.agent_hint', 'Pedidos que mudam o código'), icon: Bot },
         { id: 'chat' as View, label: t('central.nav.chat', 'Conversas'), hint: t('central.nav.chat_hint', 'Pedidos aos modelos'), icon: MessageSquare },
         { id: 'connections' as View, label: t('central.nav.connections', 'Conexões'), hint: t('central.nav.connections_hint', 'GitHub e serviços'), icon: Link2 },
+        { id: 'notify' as View, label: t('central.nav.notify', 'Avisos no celular'), hint: t('central.nav.notify_hint', 'Telegram ou ntfy'), icon: Smartphone },
     ];
 
     return (
@@ -294,6 +296,7 @@ export default function Central() {
                 )}
 
                 {view === 'connections' && <ConnectionsPanel github={overview.github} onChanged={refresh} />}
+                {view === 'notify' && <NotificationsPanel />}
             </main>
         </div>
     );

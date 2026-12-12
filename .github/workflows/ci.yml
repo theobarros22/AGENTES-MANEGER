@@ -106,7 +106,7 @@ jobs:
         timeout-minutes: 5
         run: |
           cd src-tauri
-          cargo test --lib -- --test-threads=1 proxy::server::admin_parity_tests modules::orchestration::
+          cargo test --lib -- --test-threads=1 proxy::server::admin_parity_tests modules::orchestration:: modules::notifications::
 
       - name: Real-device verification advisory for OS-coupled or repeated-fix PRs
         if: github.event_name == 'pull_request' && startsWith(matrix.platform, 'ubuntu')

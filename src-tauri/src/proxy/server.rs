@@ -973,6 +973,7 @@ impl AxumServer {
             .route("/proxy/stats", get(admin_get_proxy_stats))
             .route("/proxy/test-model", post(admin_test_model))
             .route("/central", post(admin_central))
+            .route("/notifications", post(admin_notifications))
             .route("/ui-generator/generate", post(admin_ui_generator_generate))
             .route("/logs", get(admin_get_proxy_logs_filtered))
             .route("/logs/count", get(admin_get_proxy_logs_count_filtered))
@@ -7451,6 +7452,16 @@ async fn admin_central(
         api_key,
     };
     crate::modules::central::execute(payload, gateway)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error })))
+}
+
+/// Avisos no celular (Telegram/ntfy): mesmo contrato do comando Tauri `notifications_command`.
+async fn admin_notifications(
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorResponse>)> {
+    crate::modules::notifications::execute(payload)
         .await
         .map(Json)
         .map_err(|error| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error })))
