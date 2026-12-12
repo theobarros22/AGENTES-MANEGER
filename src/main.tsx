@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from './App';
-import './i18n'; // Import i18n config
+import { i18nReady } from './i18n';
 import "./App.css";
 
 import { isTauri } from "./utils/env";
@@ -19,9 +19,11 @@ if (isTauri()) {
   }
 }
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-
-  </React.StrictMode>,
-);
+// Wait for the active locale chunk before the first render (avoids a flash of English).
+i18nReady.finally(() => {
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+});

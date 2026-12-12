@@ -9,6 +9,17 @@
         "dont_show_again": "Don't show again"
     },
     "common": {
+        "loading_page": "Loading page...",
+        "custom_model_id_placeholder": "Enter a custom model ID...",
+        "default": "Default",
+        "failed": "Failed",
+        "processing": "Processing...",
+        "time": "Time",
+        "search": "Search...",
+        "seconds": "s",
+        "copy_all": "Copy all",
+        "reset": "Reset",
+        "more": "More actions",
         "loading": "Loading...",
         "empty": "Empty",
         "load_more": "Load More",
@@ -116,6 +127,7 @@
         "mini_view": "Mini View"
     },
     "dashboard": {
+        "view_mode_weighted_title": "Weighted availability (the lower of the 5h rolling window and weekly quota)",
         "hello": "Welcome",
         "hello_named": "Hello, {{name}}",
         "refresh_quota": "Refresh Quota",
@@ -246,6 +258,7 @@
         "account_pool": "Account Pool"
     },
     "accounts": {
+        "warmup_all_triggered": "Warm-up started for all accounts",
         "action_switch": "Switch",
         "action_refresh": "Refresh",
         "action_enable": "Enable",
@@ -420,6 +433,7 @@
         "device_fingerprint": "Device Fingerprint",
         "show_all_quotas": "Show All Quotas",
         "device_fingerprint_dialog": {
+            "storage_json_not_found": "storage.json was not found. Open Antigravity once so it creates the file, then try again.",
             "title": "Device Fingerprint",
             "operations": "Device Fingerprint Operations",
             "generate_and_bind": "Generate and Bind",
@@ -480,6 +494,7 @@
         "reset_in": "Reset: {{time}}",
         "supported_official_models": "Supported Official Models ({{count}}):",
         "details": {
+            "quota_groups": "Quota group windows",
             "title": "Quota Details",
             "model_quota": "Individual Model Quotas",
             "protected_models": "Protected Models",
@@ -497,6 +512,8 @@
             "enterprise": "Enterprise / GCP (Vertex AI)"
         },
         "add": {
+            "batch_progress": "Importing accounts...",
+            "oauth_success": "Authorization succeeded. Account added.",
             "title": "Add Account",
             "tabs": {
                 "oauth": "OAuth",
@@ -561,6 +578,8 @@
             }
         },
         "table": {
+            "hide_claude_gpt_quota": "Hide Claude & GPT quota",
+            "show_claude_gpt_quota": "Show Claude & GPT quota",
             "email": "Email",
             "quota": "Model Quota",
             "weekly_quota": "Weekly Quota",
@@ -583,6 +602,10 @@
         "drag_to_reorder": "Drag to reorder",
         "drag_disabled_during_sort": "Column sorting is active; drag-to-reorder is paused",
         "empty": {
+            "clear_filters": "Clear filters",
+            "no_results_desc": "Try another search term or clear the filters.",
+            "no_results_title": "No accounts match the current filters",
+            "desc_cta": "Add your first account to start using the gateway.",
             "title": "No Accounts",
             "desc": "Click the \"Add Account\" button above to add your first account"
         },
@@ -695,6 +718,7 @@
         "select_account": "Select {{email}}"
     },
     "settings": {
+        "web_mode_limitation": "(not supported in Web mode)",
         "save": "Save Settings",
         "tabs": {
             "general": "General",
@@ -742,6 +766,8 @@
             "tray_click_action_main_short": "Main Console"
         },
         "account": {
+            "no_accounts": "No accounts found",
+            "email": "Email",
             "title": "Account Settings",
             "silent_mode": "Silent Mode",
             "silent_mode_desc": "Pause startup quota refresh, periodic background polling, scheduled warmup, background token/QoS probes, and auto update checks while keeping manual switching and manual refresh active.",
@@ -777,6 +803,8 @@
             "wsl_custom_home_desc": "Leave empty to automatically discover running WSL distributions. Or enter a UNC path, e.g.: \\\\wsl.localhost\\Ubuntu\\home\\username"
         },
         "warmup": {
+            "monitored_models_desc": "Select the models to warm up. After the weekly quota reset time, each one is woken once to start the new cycle.",
+            "monitored_models_label": "Models to warm up",
             "title": "7-Day Weekly Reset Warmup",
             "desc": "Automatically sends a minimal ping once when the 7-day weekly quota resets, starting the countdown with zero extra token waste.",
             "notice": "Note: Using the warmup feature sends a small-token request through the reverse proxy to activate sessions and cycles."
@@ -793,6 +821,7 @@
             "auto_restore_info": "Account will be automatically re-enabled when quota resets"
         },
         "pinned_quota_models": {
+            "dynamic": "Dynamically extracted model",
             "title": "Pinned Quota Models",
             "desc": "Choose which model quotas to display in the account list. Unselected models are only shown in the detail popup."
         },
@@ -800,6 +829,10 @@
             "title": "Proxy Settings"
         },
         "proxy_pool": {
+            "search_account_email": "Search account email...",
+            "proxies": "Proxies",
+            "inactive_notice": "Proxy pool inactive",
+            "confirm_batch_delete": "Delete the selected proxies?",
             "sponsor": {
                 "badge": "Recommended proxy partner",
                 "title_pre": "",
@@ -968,6 +1001,7 @@
             "required": "Required"
         },
         "about": {
+            "channel_stable_desc": "Stable release, recommended for everyday use",
             "title": "About",
             "version": "App Version",
             "tech_stack": "Tech Stack",
@@ -1301,6 +1335,11 @@
                 "clear_records": "Clear All Rate Limit Records"
             },
             "experimental": {
+                "request_type_mode_desc": "CLI 1.5.17+ bills custom-agent requests at 4× quota; switching to standard/none bills at 1×. Web-search requests are not affected.",
+                "request_type_none": "none (1× quota cost)",
+                "request_type_standard": "standard (1× quota cost)",
+                "request_type_agent": "agent (default, 4× quota cost)",
+                "request_type_mode_label": "requestType for non-search requests",
                 "title": "Experimental Settings",
                 "title_tooltip": "Exploratory features that may be adjusted or removed in future versions.",
                 "enable_usage_scaling": "Enable Usage Scaling",
@@ -1380,6 +1419,7 @@
                 }
             },
             "thinking_budget": {
+                "clear_signature_btn": "Clear signature cache",
                 "title": "Thinking Budget Control",
                 "description": "Normalize cross-protocol reasoning parameters and centrally manage thinking token budgets and adaptive behaviors for Gemini and Claude models.",
                 "control_source_label": "Authority Source",
@@ -1840,6 +1880,11 @@
             "wildcard_only_gemini_3x": "Only wildcard gemini-3.x-flash (x > 8) is supported, please specify exact model ID for others"
         },
         "model_bindings": {
+            "n_accounts": "{{count}} accounts",
+            "and_n_accounts": "({{count}} accounts in total)",
+            "badge_priority": "Priority",
+            "badge_exclusive": "Exclusive",
+            "presets": "Quick presets:",
             "title": "Global Model-Account Bindings",
             "subtitle": "Pin or prioritize specific model patterns to designated account subsets.",
             "add_rule": "Add Pinning Rule",
@@ -1873,6 +1918,12 @@
             "copy_base": "Copy Base"
         },
         "supported_models": {
+            "toggle_tiers": "Click to expand/collapse tiers",
+            "expand_tiers": "Expand {{count}} tiers",
+            "collapse_tiers": "Collapse tiers",
+            "series_other": "OpenAI / Other",
+            "series_all": "All",
+            "series_label": "Series:",
             "title": "Supported Models & Integration",
             "model_name": "Model Name",
             "model_id": "Model ID",
@@ -1923,6 +1974,7 @@
                 "copy_success": "Config content copied"
             },
             "toast": {
+                "config_missing": "Generate an API key and start the service first",
                 "sync_success": "Sync successful! {{name}} is ready.",
                 "sync_error": "Sync failed: {{error}}",
                 "sync_success_with_model": "Successfully synced {{name}} with model: {{model}}"
@@ -2141,6 +2193,26 @@
                 "patch_feature_title": "8k Deep Compaction Micro-Patch",
                 "patch_feature_desc": "Retains the latest 8k active message context and condenses older history 100%, exceeding 60%+ compression. Automatically creates a .bak backup for one-click restoration."
             }
+        },
+        "opencode_sync": {
+            "clear_confirm_message": "This will clear all OpenCode configuration, including legacy settings. Are you sure?",
+            "clear_confirm_title": "Clear OpenCode configuration",
+            "sync_accounts": "Sync accounts to antigravity-accounts.json",
+            "toast": {
+                "sync_success": "OpenCode synced successfully",
+                "clear_success": "OpenCode cleared successfully"
+            }
+        },
+        "droid_sync": {
+            "btn_confirm_sync": "Write configuration",
+            "no_models": "Select the models to add above",
+            "select_models": "Select the models to add",
+            "modal_title": "Add models to Droid",
+            "toast": {
+                "sync_error": "Sync failed: {{error}}",
+                "sync_success_count": "Added {{count}} model(s) to Droid",
+                "no_models_selected": "Select at least one model"
+            }
         }
     },
     "monitor": {
@@ -2214,6 +2286,67 @@
             "no_quota_accounts": "no quota accounts"
         },
         "details": {
+            "thinking_signature_label": "Thinking signature",
+            "tool_result_label": "Tool result",
+            "call_tool_label": "Tool call",
+            "thinking_process_title": "Thinking process",
+            "copy_turn_message": "Copy this message",
+            "total_messages_count": "{{count}} messages in total",
+            "conversation_messages_title": "Conversation messages",
+            "available_functions_count": "{{count}} functions available",
+            "tool_declarations_title": "Tool declarations",
+            "copy_system_prompt": "Copy system prompt",
+            "chars_count": "{{count}} characters",
+            "system_instruction_title": "System instruction",
+            "max_tokens": "Max tokens",
+            "thinking_budget": "Thinking budget",
+            "model_name": "Model",
+            "model_config_title": "Model & generation config",
+            "messages_count": "{{count}} messages",
+            "tools_count": "{{count}} tools",
+            "search_structured_placeholder": "Search messages, system prompt and tools...",
+            "structured_not_detected": "No structured LLM instructions detected (use the top-right button to see the full code)",
+            "full_desc": "Show the original, untrimmed payload",
+            "no_timing_data": "No stage timing data yet",
+            "search_response_headers": "Search response headers...",
+            "response_headers_title": "Service response headers",
+            "no_upstream_headers": "No forwarded headers",
+            "search_forwarded_headers": "Search forwarded headers...",
+            "upstream_headers_title": "Gateway forwarded headers",
+            "no_params": "No query parameters in the URL",
+            "search_params": "Search URL parameters...",
+            "url_params_title": "URL query parameters",
+            "no_headers": "No header data",
+            "search_headers": "Search request headers...",
+            "request_headers_title": "Client request headers",
+            "format_raw": "Raw code",
+            "format_raw_title": "Raw JSON with syntax highlighting",
+            "format_structured": "Structured",
+            "format_structured_title": "Structured view (system prompt, conversation turns, tool calls and arguments)",
+            "timing_full_chain": "End-to-end timing breakdown and multi-endpoint retry chain",
+            "response_headers": "Response headers",
+            "response_body": "Response body",
+            "forwarded_headers": "Forwarded headers",
+            "forwarded_body": "Forwarded body",
+            "url_params": "URL params",
+            "request_headers": "Headers",
+            "body_content": "Body",
+            "timing_tab": "Timing",
+            "response_tab": "Response",
+            "no_forwarded_short": "Not forwarded",
+            "forwarded_tooltip": "Forwarded upstream",
+            "forwarded_tab": "Forwarded",
+            "request_tab": "Request",
+            "copy_value": "Copy this value",
+            "unmask_sensitive": "Show full plain-text value",
+            "mask_sensitive": "Mask plain-text value",
+            "sensitive": "Sensitive",
+            "view_raw": "Raw",
+            "view_raw_title": "Raw JSON / plain text",
+            "view_table": "Table",
+            "view_table_title": "Table view (key-value)",
+            "filter_headers": "Search header keys or values...",
+            "filter_params": "Search parameter names or values...",
             "title": "Request Details",
             "request_payload": "Request Payload",
             "upstream_request_payload": "Forwarded Request Payload",
@@ -2345,6 +2478,7 @@
             }
         },
         "settings": {
+            "save_all_title": "Save all log and thinking-block settings",
             "toggle_button": "Log Storage & Maintenance Settings",
             "button_text": "Log Settings",
             "title": "Log Retention & Maintenance Settings",
@@ -2361,6 +2495,8 @@
         }
     },
     "update_notification": {
+        "btn_download_manually": "Download manually",
+        "not_appimage": "We detected that you are not running the AppImage version. Auto-updates are only supported for AppImage. Please download the update manually.",
         "title": "Updating...",
         "message": "A new version is ready with optimizations and improvements. Current: v{{current}}",
         "ready": "Update Ready!",
@@ -2389,6 +2525,11 @@
         "config_hint": "Or run grep -E '\"api_key\"|\"admin_password\"' ~/.antigravity_tools/gui_config.json to view."
     },
     "token_stats": {
+        "idle_quota": "Idle quota",
+        "cache_hit_pct": "{{pct}}% hit",
+        "output_pct_short": "{{pct}}% out",
+        "input_pct_short": "{{pct}}% in",
+        "model_share": "Usage share by model",
         "title": "Token Consumption Stats",
         "minute": "Minute",
         "minute_1h": "1h (1m)",
@@ -2851,5 +2992,22 @@
         "session_unbind_title": "Session Unbind & Cache Reset Notice: ",
         "session_unbind_desc": "Activating will automatically unbind existing sessions and reset prompt caches, allowing ongoing conversations to seamlessly switch to target accounts. Because the upstream prompt cache must be rebuilt on the new account, we recommend compressing your context (e.g. /compact) beforehand if you wish to avoid heavy initial quota consumption.",
         "exit_button": "Manual Exit & Restore"
+    },
+    "debug_console": {
+        "toggle": "Toggle debug console",
+        "scroll_to_bottom": "Scroll to bottom",
+        "no_logs_hint": "Logs will appear here in real time",
+        "no_logs": "No logs to display",
+        "clear": "Clear",
+        "resume_scroll": "Resume scroll",
+        "pause_scroll": "Pause scroll"
+    },
+    "error_page": {
+        "details": "Technical details",
+        "home": "Back to dashboard",
+        "reload": "Reload",
+        "desc": "Your data is safe. Reload the page or go back to the dashboard. If it keeps happening, copy the details below when reporting it.",
+        "chunk_desc": "Part of the app could not be loaded, usually right after an update. Reloading fixes it.",
+        "title": "Something went wrong on this page"
     }
 }

@@ -9,11 +9,13 @@ import {
   LayoutGrid,
   List,
   Search,
+  SearchX,
   Sparkles,
   ToggleLeft,
   ToggleRight,
   Trash2,
   Upload,
+  Users,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import AccountDetailsDialog from "../components/accounts/AccountDetailsDialog";
@@ -23,6 +25,7 @@ import AddAccountDialog from "../components/accounts/AddAccountDialog";
 import RefreshMenuControl from "../components/accounts/RefreshMenuControl";
 import DeviceFingerprintDialog from "../components/accounts/DeviceFingerprintDialog";
 import ModalDialog from "../components/common/ModalDialog";
+import EmptyState from "../components/common/EmptyState";
 import Pagination from "../components/common/Pagination";
 import AccountErrorDialog from "../components/accounts/AccountErrorDialog";
 import { showToast } from "../components/common/ToastContainer";
@@ -1414,7 +1417,36 @@ function Accounts() {
 
       {/* 账号列表内容区域 */}
       <div className="flex-1 min-h-0 relative" ref={containerRef}>
-        {viewMode === "list" ? (
+        {paginatedAccounts.length === 0 ? (
+          <div className="h-full bg-white dark:bg-base-100 rounded-2xl shadow-sm border border-gray-100 dark:border-base-200 flex items-center justify-center overflow-y-auto">
+            {accounts.length === 0 ? (
+              <EmptyState
+                icon={Users}
+                title={t("accounts.empty.title")}
+                description={t("accounts.empty.desc_cta", t("accounts.empty.desc"))}
+                action={<AddAccountDialog onAdd={handleAddAccount} variant="primary" />}
+              />
+            ) : (
+              <EmptyState
+                icon={SearchX}
+                title={t("accounts.empty.no_results_title", "No accounts match the current filters")}
+                description={t("accounts.empty.no_results_desc", "Try another search term or clear the filters.")}
+                action={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setFilter("all");
+                    }}
+                    className="px-4 py-2 rounded-lg text-sm font-medium bg-gray-100 hover:bg-gray-200 text-gray-800 dark:bg-base-200 dark:hover:bg-base-300 dark:text-gray-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  >
+                    {t("accounts.empty.clear_filters", "Clear filters")}
+                  </button>
+                }
+              />
+            )}
+          </div>
+        ) : viewMode === "list" ? (
           <div className="h-full bg-white dark:bg-base-100 rounded-2xl shadow-sm border border-gray-100 dark:border-base-200 flex flex-col overflow-hidden">
             <div className="flex-1 overflow-y-auto">
               <AccountTable
