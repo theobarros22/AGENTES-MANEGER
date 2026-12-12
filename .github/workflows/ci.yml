@@ -39,9 +39,6 @@ jobs:
         run: npm run check:i18n
 
       - name: Frontend unit tests
-        # TODO: drop continue-on-error once PR #6 (fixes modelConfig and
-        # modelPriority tests) is merged; every other test file passes.
-        continue-on-error: true
         run: npm test
 
       - name: Build frontend
