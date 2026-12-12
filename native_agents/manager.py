@@ -222,6 +222,9 @@ def find_cli(provider):
         candidates += [Path(os.environ.get('LOCALAPPDATA', '')) /
             'Programs/OpenAI/Codex/bin/codex.exe'] if provider == 'codex' else []
     found = shutil.which(name)
+    if not found and os.name == 'nt':
+        # npm installs claude/codex as .cmd shims; which() honours PATHEXT without the suffix.
+        found = shutil.which(provider)
     if found:
         candidates.insert(0, Path(found))
     for candidate in candidates:
