@@ -372,8 +372,18 @@ sys.exit(1)
     def test_api_key_reserve_uses_own_home_and_key_only_in_the_child(self):
         self.profile()
         j = self.store.create_job('codex', 'gpt-x', str(self.cwd), 'tarefa', auth_mode='api_key')
-        m.run_job(self.store, j['id'], {'codex': self.fake_client('api_key')}, timeout=5,
-            api_key='sk-test-reserva-123')
+        import traceback
+        original_log = self.store.log
+        traces = []
+        def log(jid, kind, text):
+            if kind == 'error':
+                traces.append(traceback.format_exc())
+            return original_log(jid, kind, text)
+        with patch.object(self.store, 'log', log):
+            m.run_job(self.store, j['id'], {'codex': self.fake_client('api_key')}, timeout=5,
+                api_key='sk-test-reserva-123')
+        if traces:
+            print('TRACE', ''.join(traces), file=sys.stderr)
         result = self.store.job(j['id'])
         self.assertEqual(result['status'], 'completed', result['output'])
         self.assertEqual(result['profile_id'], 'api-codex')
