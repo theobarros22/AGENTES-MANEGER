@@ -221,6 +221,8 @@ Identificações e valores ilustrativos do contrato proposto.
 
 ## 9. Ordem de implementação e critérios de aceite
 
+Os itens 1 a 4 estão implementados no piloto descrito em [ORCHESTRATION_PILOT.md](ORCHESTRATION_PILOT.md), com executor de teste. Os itens 5 a 7 dependem em parte da PR #5.
+
 1. **Projetar a fila e a revisão a partir dos estados do supervisor.** Começar com um projeto e um executor de teste. O operador deve identificar o ticket, a tentativa em execução, o motivo da espera e a ação disponível sem ler o terminal inteiro.
 2. **Amarrar execução e Git.** Preparar a worktree, verificar o SHA de base antes do lançamento e publicar o diff no cartão. Duas tarefas simultâneas do mesmo repositório devem gerar worktrees e diffs atribuíveis.
 3. **Comprovar o caminho de erro.** Executar um teste controlado que falha, registrar seu código de saída e abrir uma correção. Quando o implementador envia um relato positivo mas o comando falha, a verificação continua marcada como falha.

@@ -1026,6 +1026,7 @@ pub fn run() {
             commands::get_antigravity_cache_paths,
             commands::open_data_folder,
             commands::get_data_dir_path,
+            modules::orchestration::orchestration_command,
             commands::get_internal_error_log_path,
             commands::get_internal_error_log_disk_size,
             commands::set_data_dir,

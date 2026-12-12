@@ -60,6 +60,9 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   // Central (projetos, conversas, conexões)
   'central_command': { url: '/api/central', method: 'POST' },
 
+  // Orchestration pilot (P0)
+  'orchestration_command': { url: '/api/orchestration', method: 'POST' },
+
   // Logs & Monitoring
   'get_proxy_logs_filtered': { url: '/api/logs', method: 'GET' },
   'get_proxy_logs_paginated': { url: '/api/logs', method: 'GET' },
