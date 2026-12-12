@@ -1,17 +1,14 @@
 import { motion } from 'framer-motion';
 import {
-    Activity,
     AlertTriangle,
     ArrowRight,
-    Bot,
     Calendar,
     Clock,
     RefreshCw,
+    Scale,
     ShieldAlert,
-    Sparkles,
-    Zap,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import AddAccountDialog from '../components/accounts/AddAccountDialog';
@@ -385,560 +382,204 @@ function Dashboard() {
         }
     };
 
+    const pct = (part: number, whole: number) => Math.round((part / (whole || 1)) * 100);
+    const healthRate = pct(stats.available, stats.total);
+    const pausedCount = Math.max(0, stats.total - stats.available - stats.abnormal);
+
+    const viewOptions: { value: DashboardQuotaView; label: string; title: string; icon: typeof Clock }[] = [
+        {
+            value: 'weighted',
+            label: t('dashboard.view_mode_weighted', '综合加权'),
+            title: t('dashboard.view_mode_weighted_title', '综合加权可用 (5H滚动与周配额木桶短板)'),
+            icon: Scale,
+        },
+        {
+            value: '5h',
+            label: t('dashboard.view_mode_5h', '5H 滚动'),
+            title: t('dashboard.view_mode_title_5h', '5H 滚动：近 5 小时冲刺可用度 (受周配额硬顶约束)'),
+            icon: Clock,
+        },
+        {
+            value: 'weekly',
+            label: t('dashboard.view_mode_weekly', '7天周配额'),
+            title: t('dashboard.view_mode_title_weekly', '7天周配额：本周宏观总预算 (受 5H 瞬时冷却阀门约束)'),
+            icon: Calendar,
+        },
+    ];
+
     return (
         <div className="h-full w-full overflow-y-auto">
             <motion.div
-                initial={{ opacity: 0, y: 4 }}
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-                style={{ position: 'relative', zIndex: 1, willChange: 'opacity, transform' }}
-                className="p-5 space-y-4 max-w-7xl mx-auto"
+                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                style={{ position: 'relative', zIndex: 1 }}
+                className="px-6 pt-4 pb-8 space-y-6 max-w-7xl mx-auto"
             >
-                {/* 问候语和全局刷新/添加操作栏 */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-2xl font-bold text-gray-900 dark:text-base-content">
-                            {greetingName
-                                ? t('dashboard.hello_named', { name: greetingName })
-                                : t('dashboard.hello')}
+                {/* Header: the page name, the account in use and the two page-level actions */}
+                <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                    <div className="min-w-0">
+                        <h1 className="text-[28px] leading-tight font-medium text-night-950 dark:text-night-50">
+                            {t('nav.dashboard', 'Dashboard')}
                         </h1>
+                        {greetingName && (
+                            <p className="mt-1 flex items-center gap-2 text-sm text-night-600 dark:text-night-400">
+                                <span
+                                    className={`live-dot ${stats.proxyOnline > 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-night-400 dark:text-night-600'}`}
+                                    aria-hidden="true"
+                                />
+                                <span className="truncate">{greetingName}</span>
+                            </p>
+                        )}
                     </div>
 
-                    {/* 刷新全部配额与添加账号操作 */}
                     <div className="flex items-center gap-2">
                         <button
                             type="button"
-                            className={`px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-xl hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${isRefreshing || accounts.length === 0 ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
+                            className="h-9 px-4 rounded-lg text-sm flex items-center gap-2 bg-white text-night-950 border border-night-950/[0.08] hover:bg-night-50 dark:bg-night-800 dark:text-night-100 dark:border-white/[0.08] dark:hover:bg-[#2c2f31] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-[background-color,transform] disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98]"
                             onClick={handleRefreshPool}
                             disabled={isRefreshing || accounts.length === 0}
                             title={isRefreshing ? t('dashboard.refreshing') : t('accounts.refresh_all', 'Refresh All')}
                         >
-                            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                            <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} strokeWidth={1.5} aria-hidden="true" />
                             <span className="hidden sm:inline">
                                 {isRefreshing ? t('dashboard.refreshing') : t('accounts.refresh_all', 'Refresh All')}
                             </span>
                         </button>
                         <AddAccountDialog onAdd={handleAddAccount} />
                     </div>
+                </header>
+
+                {/* Controls: which quota window, which pool, and the auto quarantine switch */}
+                <div className="flex flex-wrap items-center gap-2 select-none">
+                    <Segmented ariaLabel={t('dashboard.view_mode_weighted', '综合加权')}>
+                        {viewOptions.map(({ value, label, title, icon: Icon }) => (
+                            <SegmentButton key={value} active={quotaView === value} onClick={() => setQuotaView(value)} title={title}>
+                                <Icon className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                                <span>{label}</span>
+                            </SegmentButton>
+                        ))}
+                    </Segmented>
+
+                    <Segmented ariaLabel={t('dashboard.btn_title_proxy_online', 'Pool')}>
+                        <SegmentButton
+                            active={onlyProxyPool}
+                            onClick={() => setOnlyProxyPool(true)}
+                            title={t('dashboard.btn_title_proxy_online', '当前：仅统计参与反代分发的在线账号配额')}
+                        >
+                            {t('dashboard.btn_proxy_online', { count: stats.proxyOnline, defaultValue: `反代账号 (${stats.proxyOnline})` })}
+                        </SegmentButton>
+                        <SegmentButton
+                            active={!onlyProxyPool}
+                            onClick={() => setOnlyProxyPool(false)}
+                            title={t('dashboard.btn_title_all_available', '当前：统计所有正常未停用的可用账号配额')}
+                        >
+                            {t('dashboard.btn_all_available', { count: stats.available, defaultValue: `可用账号 (${stats.available})` })}
+                        </SegmentButton>
+                    </Segmented>
+
+                    <button
+                        type="button"
+                        role="switch"
+                        aria-checked={qosAutoJail}
+                        onClick={handleToggleQoSAutoJail}
+                        className="h-9 px-3 rounded-lg text-[13px] flex items-center gap-2 border border-night-950/[0.08] dark:border-white/[0.08] text-night-600 dark:text-night-400 hover:text-night-950 dark:hover:text-night-50 hover:bg-night-100 dark:hover:bg-night-800 transition-colors"
+                        title={
+                            qosAutoJail
+                                ? t('dashboard.qos_auto_jail_enabled_tip', '当前：已开启自动限流进小黑屋。遇响应过长的限速账号将自动隔离并解绑会话（点击关闭）')
+                                : t('dashboard.qos_auto_jail_disabled_tip', '当前：已关闭自动小黑屋。直接忽略校验时长，不因首字延迟过长标记疑似限速或解绑会话（点击开启）')
+                        }
+                    >
+                        <ShieldAlert className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                        <span>{t('dashboard.qos_auto_jail', '自动小黑屋')}</span>
+                        <span className={`keycap ${qosAutoJail ? '!text-amber-700 dark:!text-amber-300 !border-amber-500/40' : ''}`}>
+                            {qosAutoJail ? t('dashboard.qos_auto_jail_badge_on', '开') : t('dashboard.qos_auto_jail_badge_off', '关')}
+                        </span>
+                    </button>
                 </div>
 
-                {/* 顶栏控制条：左侧快捷控制胶囊，右侧纯粹通透的 KPI 指标 */}
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-1 py-0.5">
-                    {/* 左上角控制胶囊组 */}
-                    <div className="flex flex-wrap items-center gap-2 select-none">
-                        {/* 1. 配额视窗模式切换: 综合加权 / 5H滚动 / 7天周配额 */}
-                        <div className="flex items-center bg-gray-100 dark:bg-white/[0.04] p-1 rounded-xl text-xs dark:border dark:border-white/[0.08]">
-                            <button
-                                type="button"
-                                onClick={() => setQuotaView('weighted')}
-                                className={`px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
-                                    quotaView === 'weighted'
-                                        ? 'bg-white dark:bg-zinc-800 text-indigo-600 dark:text-indigo-300 shadow-sm font-bold dark:border dark:border-white/[0.12]'
-                                        : 'text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'
-                                }`}
-                                title={t('dashboard.view_mode_weighted_title', '综合加权可用 (5H滚动与周配额木桶短板)')}
-                            >
-                                <Sparkles className="w-3.5 h-3.5" />
-                                <span>{t('dashboard.view_mode_weighted', '综合加权')}</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setQuotaView('5h')}
-                                className={`px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
-                                    quotaView === '5h'
-                                        ? 'bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-300 shadow-sm font-bold dark:border dark:border-white/[0.12]'
-                                        : 'text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'
-                                }`}
-                                title={t('dashboard.view_mode_title_5h', '5H 滚动：近 5 小时冲刺可用度 (受周配额硬顶约束)')}
-                            >
-                                <Clock className="w-3.5 h-3.5" />
-                                <span>{t('dashboard.view_mode_5h', '5H 滚动')}</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setQuotaView('weekly')}
-                                className={`px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
-                                    quotaView === 'weekly'
-                                        ? 'bg-white dark:bg-zinc-800 text-teal-600 dark:text-teal-300 shadow-sm font-bold dark:border dark:border-white/[0.12]'
-                                        : 'text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'
-                                }`}
-                                title={t('dashboard.view_mode_title_weekly', '7天周配额：本周宏观总预算 (受 5H 瞬时冷却阀门约束)')}
-                            >
-                                <Calendar className="w-3.5 h-3.5" />
-                                <span>{t('dashboard.view_mode_weekly', '7天周配额')}</span>
-                            </button>
-                        </div>
-
-                        {/* 3. 账号池范围筛选: 反代账号 vs 可用账号 */}
-                        <div className="flex items-center bg-gray-100 dark:bg-white/[0.04] p-1 rounded-xl text-xs dark:border dark:border-white/[0.08]">
-                            <button
-                                type="button"
-                                onClick={() => setOnlyProxyPool(true)}
-                                className={`px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
-                                    onlyProxyPool
-                                        ? 'bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-300 shadow-sm font-bold dark:border dark:border-white/[0.12]'
-                                        : 'text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'
-                                }`}
-                                title={t('dashboard.btn_title_proxy_online', '当前：仅统计参与反代分发的在线账号配额')}
-                            >
-                                {t('dashboard.btn_proxy_online', { count: stats.proxyOnline, defaultValue: `反代账号 (${stats.proxyOnline})` })}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setOnlyProxyPool(false)}
-                                className={`px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
-                                    !onlyProxyPool
-                                        ? 'bg-white dark:bg-zinc-800 text-blue-600 dark:text-blue-300 shadow-sm font-bold dark:border dark:border-white/[0.12]'
-                                        : 'text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'
-                                }`}
-                                title={t('dashboard.btn_title_all_available', '当前：统计所有正常未停用的可用账号配额')}
-                            >
-                                {t('dashboard.btn_all_available', { count: stats.available, defaultValue: `可用账号 (${stats.available})` })}
-                            </button>
-                        </div>
-
-                        {/* 4. 自动限流进小黑屋 (QoS 降速熔断) 开关 */}
-                        <div className="flex items-center bg-gray-100 dark:bg-white/[0.04] p-1 rounded-xl text-xs dark:border dark:border-white/[0.08]">
-                            <button
-                                type="button"
-                                onClick={handleToggleQoSAutoJail}
-                                className={`px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
-                                    qosAutoJail
-                                        ? 'bg-white dark:bg-zinc-800 text-amber-600 dark:text-amber-300 shadow-sm font-bold dark:border dark:border-white/[0.12]'
-                                        : 'text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'
-                                }`}
-                                title={
-                                    qosAutoJail
-                                        ? t('dashboard.qos_auto_jail_enabled_tip', '当前：已开启自动限流进小黑屋。遇响应过长的限速账号将自动隔离并解绑会话（点击关闭）')
-                                        : t('dashboard.qos_auto_jail_disabled_tip', '当前：已关闭自动小黑屋。直接忽略校验时长，不因首字延迟过长标记疑似限速或解绑会话（点击开启）')
-                                }
-                            >
-                                <ShieldAlert className={`w-3.5 h-3.5 ${qosAutoJail ? 'text-amber-500 dark:text-amber-400' : 'text-gray-400 dark:text-zinc-500'}`} />
-                                <span>{t('dashboard.qos_auto_jail', '自动小黑屋')}</span>
-                                <span className={`text-[10px] px-1 py-0.5 rounded font-mono ${
-                                    qosAutoJail
-                                        ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold'
-                                        : 'bg-gray-200 dark:bg-white/[0.08] text-gray-600 dark:text-zinc-400'
-                                }`}>
-                                    {qosAutoJail ? t('dashboard.qos_auto_jail_badge_on', '开') : t('dashboard.qos_auto_jail_badge_off', '关')}
-                                </span>
-                            </button>
-                        </div>
-                    </div>
+                {/* Compact stats: numbers only, each with what it compares to */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <StatCard
+                        label={t('dashboard.available_accounts', '可用账号')}
+                        value={stats.available}
+                        unit={`/ ${stats.total}`}
+                        note={
+                            stripSymbol(
+                                stats.proxyOnline > 0
+                                    ? t('dashboard.proxy_joined_pool', { count: stats.proxyOnline, defaultValue: `${stats.proxyOnline} 个账号已加入反代服务池` })
+                                    : t('dashboard.disabled_accounts_desc', '手动停用/待开启')
+                            )
+                        }
+                        action={{ label: t('dashboard.view_all_accounts', '查看账号'), onClick: () => navigate('/accounts') }}
+                    />
+                    <StatCard
+                        label={t('dashboard.health_available_rate', '健康可用率')}
+                        value={`${healthRate}%`}
+                        note={`${stats.available} ${t('dashboard.available_accounts', '可用').toLowerCase()} · ${pausedCount} ${t('dashboard.disabled_accounts', '停用').toLowerCase()} · ${stats.abnormal} ${t('dashboard.abnormal_accounts', '异常').toLowerCase()}`}
+                        share={{ available: stats.available, paused: pausedCount, abnormal: stats.abnormal, total: stats.total }}
+                    />
+                    <StatCard
+                        label={t('dashboard.abnormal_accounts', '异常账号')}
+                        value={stats.abnormal}
+                        tone={stats.abnormal > 0 ? 'negative' : 'neutral'}
+                        note={
+                            stats.abnormal > 0
+                                ? stripSymbol(t('dashboard.abnormal_accounts_has_risk', '需处理风控验证 / 封禁'))
+                                : stripSymbol(t('dashboard.abnormal_accounts_no_risk', '零风控异常账号'))
+                        }
+                        action={
+                            stats.abnormal > 0
+                                ? { label: t('dashboard.view_all_accounts', '查看账号'), onClick: () => navigate('/accounts', { state: { filter: 'abnormal' } }), title: t('dashboard.view_abnormal_accounts') }
+                                : undefined
+                        }
+                    />
                 </div>
 
-                <div className="space-y-4">
-                        {/* 核心 Bento 4 卡矩阵 */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5 items-stretch">
-                            {/* 卡片 1: 账号底座资产 */}
-                            <motion.div
-                                whileHover={{ y: -2 }}
-                                transition={{ duration: 0.15 }}
-                                className="bg-white dark:bg-[#15161b] rounded-2xl p-5 shadow-sm dark:shadow-xl dark:shadow-black/40 border border-gray-100 dark:border-white/[0.10] flex flex-col justify-between relative overflow-hidden"
-                            >
-                                <div className="space-y-4">
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2">
-                                            <div className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-transparent dark:border-emerald-500/20">
-                                                <Zap className="w-4 h-4" aria-hidden="true" />
-                                            </div>
-                                            <span className="text-xs font-bold text-gray-800 dark:text-zinc-200">
-                                                {t('dashboard.accounts_health', '账号底座资产')}
-                                            </span>
-                                        </div>
-                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono tabular-nums font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-500/30">
-                                            {stats.available}/{stats.total}
-                                        </span>
-                                    </div>
-
-                                    {/* 核心大数字 */}
-                                    <div>
-                                        <div className="text-3xl sm:text-4xl font-black font-mono tabular-nums tracking-tight text-gray-900 dark:text-white">
-                                            {stats.available}
-                                            <span className="text-sm font-sans font-normal text-gray-500 dark:text-zinc-400 ml-1.5">
-                                                / {stats.total} {t('dashboard.available_accounts_unit', '可用')}
-                                            </span>
-                                        </div>
-                                        <div className="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">
-                                            {stats.proxyOnline > 0
-                                                ? t('dashboard.proxy_joined_pool', { count: stats.proxyOnline, defaultValue: `${stats.proxyOnline} 个账号已加入反代服务池` })
-                                                : t('dashboard.disabled_accounts_desc', '手动停用/待开启')
-                                            }
-                                        </div>
-                                    </div>
-
-                                    {/* 彩色进度条 */}
-                                    <div className="w-full bg-gray-100 dark:bg-white/10 h-2 rounded-full overflow-hidden">
-                                        <div
-                                            className="bg-gradient-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(52,211,153,0.4)]"
-                                            style={{ width: `${Math.round((stats.available / (stats.total || 1)) * 100)}%` }}
-                                        />
-                                    </div>
-                                </div>
-
-                                {/* 底部操作栏胶囊 */}
-                                <div className="pt-3 mt-3 border-t border-gray-100 dark:border-white/[0.08] flex items-center justify-between text-xs">
-                                    <span className="text-[11px] text-gray-600 dark:text-zinc-400 font-mono tabular-nums font-medium">
-                                        {Math.round((stats.available / (stats.total || 1)) * 100)}% {t('dashboard.asset_rate', '资产率')}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        onClick={() => navigate('/accounts')}
-                                        className="px-3 py-1 bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 text-gray-800 dark:text-zinc-200 text-[11px] font-semibold rounded-lg transition-colors flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                                    >
-                                        <span>{t('dashboard.view_all_accounts', '查看账号')}</span>
-                                        <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                                    </button>
-                                </div>
-                            </motion.div>
-
-                            {/* 卡片 2: Gemini 算力池 */}
-                            <motion.div
-                                whileHover={{ y: -2 }}
-                                transition={{ duration: 0.15 }}
-                                className="bg-white dark:bg-[#15161b] rounded-2xl p-5 shadow-sm dark:shadow-xl dark:shadow-black/40 border border-gray-100 dark:border-white/[0.10] flex flex-col justify-between"
-                            >
-                                <div className="space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2">
-                                            <div className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-transparent dark:border-emerald-500/20">
-                                                <Sparkles className="w-4 h-4" aria-hidden="true" />
-                                            </div>
-                                            <span className="text-xs font-bold text-gray-800 dark:text-zinc-200">
-                                                {t('accounts.quota_group_gemini', 'Gemini 模型')}
-                                            </span>
-                                        </div>
-                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                            geminiQuotaValue >= 50
-                                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border dark:border-emerald-500/30'
-                                                : 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:border dark:border-amber-500/30'
-                                        }`}>
-                                            {geminiQuotaValue >= 50 ? t('dashboard.quota_sufficient_short', '充足') : t('dashboard.quota_tight_short', '偏紧')}
-                                        </span>
-                                    </div>
-
-                                    {/* 核心大字 (随 quotaView 联动) */}
-                                    <div className="flex items-baseline justify-between">
-                                        <div>
-                                            <span className="text-3xl font-black font-mono tabular-nums tracking-tight text-gray-900 dark:text-white">
-                                                {geminiQuotaValue}%
-                                            </span>
-                                            <span className="text-[11px] text-gray-600 dark:text-zinc-400 block mt-0.5">
-                                                {geminiQuotaLabel}
-                                            </span>
-                                        </div>
-                                    </div>
-
-                                    {/* 双核配额微度规 */}
-                                    <div className="pt-2">
-                                        <div className="grid grid-cols-2 gap-2">
-                                            {/* 5H 滚动子卡槽 */}
-                                            <button
-                                                type="button"
-                                                onClick={() => setQuotaView('5h')}
-                                                className={`p-2 rounded-xl border text-left transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
-                                                    quotaView === '5h'
-                                                        ? 'bg-emerald-500/10 border-emerald-500/30 dark:bg-emerald-500/20 dark:border-emerald-500/50 shadow-xs'
-                                                        : 'bg-gray-50/70 hover:bg-gray-100/70 dark:bg-white/[0.04] dark:hover:bg-white/[0.08] border-gray-100 dark:border-white/[0.08]'
-                                                }`}
-                                            >
-                                                <div className="flex items-center justify-between text-[11px] mb-1.5">
-                                                    <span className={`text-[10px] font-medium ${quotaView === '5h' ? 'text-emerald-700 dark:text-emerald-300 font-bold' : 'text-gray-600 dark:text-zinc-400'}`}>
-                                                        {t('dashboard.view_mode_5h', '5H 滚动')}
-                                                    </span>
-                                                    <span className={`font-mono tabular-nums text-xs font-bold ${quotaView === '5h' ? 'text-emerald-700 dark:text-emerald-300' : 'text-gray-700 dark:text-zinc-200'}`}>
-                                                        {stats.gemini.avg5h}%
-                                                    </span>
-                                                </div>
-                                                <div className="h-1.5 w-full bg-gray-200/80 dark:bg-white/10 rounded-full overflow-hidden">
-                                                    <div
-                                                        className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-300 shadow-[0_0_6px_rgba(16,185,129,0.5)]"
-                                                        style={{ width: `${Math.min(stats.gemini.avg5h, 100)}%` }}
-                                                    />
-                                                </div>
-                                            </button>
-
-                                            {/* 7天周配额子卡槽 */}
-                                            <button
-                                                type="button"
-                                                onClick={() => setQuotaView('weekly')}
-                                                className={`p-2 rounded-xl border text-left transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
-                                                    quotaView === 'weekly'
-                                                        ? 'bg-teal-500/10 border-teal-500/30 dark:bg-teal-500/20 dark:border-teal-500/50 shadow-xs'
-                                                        : 'bg-gray-50/70 hover:bg-gray-100/70 dark:bg-white/[0.04] dark:hover:bg-white/[0.08] border-gray-100 dark:border-white/[0.08]'
-                                                }`}
-                                            >
-                                                <div className="flex items-center justify-between text-[11px] mb-1.5">
-                                                    <span className={`text-[10px] font-medium ${quotaView === 'weekly' ? 'text-teal-700 dark:text-teal-300 font-bold' : 'text-gray-600 dark:text-zinc-400'}`}>
-                                                        {t('dashboard.view_mode_weekly', '7天周配额')}
-                                                    </span>
-                                                    <span className={`font-mono tabular-nums text-xs font-bold ${quotaView === 'weekly' ? 'text-teal-700 dark:text-teal-300' : 'text-gray-700 dark:text-zinc-200'}`}>
-                                                        {stats.gemini.avgWeekly}%
-                                                    </span>
-                                                </div>
-                                                <div className="h-1.5 w-full bg-gray-200/80 dark:bg-white/10 rounded-full overflow-hidden">
-                                                    <div
-                                                        className="h-full bg-gradient-to-r from-teal-500 to-cyan-400 rounded-full transition-all duration-300 shadow-[0_0_6px_rgba(20,184,166,0.5)]"
-                                                        style={{ width: `${Math.min(stats.gemini.avgWeekly, 100)}%` }}
-                                                    />
-                                                </div>
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="pt-2.5 mt-2 border-t border-gray-100 dark:border-white/[0.08] text-[10px] text-gray-600 dark:text-zinc-400 flex items-center justify-between">
-                                    <span>{t('dashboard.gemini_group_desc', '包含 Pro / Flash / 绘图')}</span>
-                                    {stats.gemini.zeroWeeklyCount > 0 && (
-                                        <span className="text-rose-600 dark:text-rose-400 font-bold flex items-center gap-0.5 tabular-nums">
-                                            <AlertTriangle size={10} aria-hidden="true" /> {stats.gemini.zeroWeeklyCount} {t('dashboard.circuit_break', '熔断')}
-                                        </span>
-                                    )}
-                                </div>
-                            </motion.div>
-
-                            {/* 卡片 3: Claude & GPT 算力池 */}
-                            <motion.div
-                                whileHover={{ y: -2 }}
-                                transition={{ duration: 0.15 }}
-                                className="bg-white dark:bg-[#15161b] rounded-2xl p-5 shadow-sm dark:shadow-xl dark:shadow-black/40 border border-gray-100 dark:border-white/[0.10] flex flex-col justify-between"
-                            >
-                                <div className="space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2">
-                                            <div className="p-1.5 rounded-lg bg-cyan-50 dark:bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 border border-transparent dark:border-cyan-500/20">
-                                                <Bot className="w-4 h-4" aria-hidden="true" />
-                                            </div>
-                                            <span className="text-xs font-bold text-gray-800 dark:text-zinc-200">
-                                                {t('accounts.quota_group_claude', 'Claude & GPT')}
-                                            </span>
-                                        </div>
-                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                            claudeQuotaValue === null
-                                                ? 'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-zinc-400'
-                                                : claudeQuotaValue >= 50
-                                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border dark:border-emerald-500/30'
-                                                    : 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:border dark:border-amber-500/30'
-                                        }`}>
-                                            {claudeQuotaValue === null ? '-' : (claudeQuotaValue >= 50 ? t('dashboard.quota_sufficient_short', '充足') : t('dashboard.quota_tight_short', '偏紧'))}
-                                        </span>
-                                    </div>
-
-                                    {/* 核心大字 (随 quotaView 联动) */}
-                                    <div className="flex items-baseline justify-between">
-                                        <div>
-                                            <span className="text-3xl font-black font-mono tabular-nums tracking-tight text-gray-900 dark:text-white">
-                                                {claudeQuotaValue !== null ? `${claudeQuotaValue}%` : '-'}
-                                            </span>
-                                            <span className="text-[11px] text-gray-600 dark:text-zinc-400 block mt-0.5">
-                                                {claudeQuotaLabel}
-                                            </span>
-                                        </div>
-                                    </div>
-
-                                    {/* 双核配额微度规 */}
-                                    <div className="pt-2">
-                                        <div className="grid grid-cols-2 gap-2">
-                                            {/* 5H 滚动子卡槽 */}
-                                            <button
-                                                type="button"
-                                                onClick={() => setQuotaView('5h')}
-                                                className={`p-2 rounded-xl border text-left transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
-                                                    quotaView === '5h'
-                                                        ? 'bg-cyan-500/10 border-cyan-500/30 dark:bg-cyan-500/20 dark:border-cyan-500/50 shadow-xs'
-                                                        : 'bg-gray-50/70 hover:bg-gray-100/70 dark:bg-white/[0.04] dark:hover:bg-white/[0.08] border-gray-100 dark:border-white/[0.08]'
-                                                }`}
-                                            >
-                                                <div className="flex items-center justify-between text-[11px] mb-1.5">
-                                                    <span className={`text-[10px] font-medium ${quotaView === '5h' ? 'text-cyan-700 dark:text-cyan-300 font-bold' : 'text-gray-600 dark:text-zinc-400'}`}>
-                                                        {t('dashboard.view_mode_5h', '5H 滚动')}
-                                                    </span>
-                                                    <span className={`font-mono tabular-nums text-xs font-bold ${quotaView === '5h' ? 'text-cyan-700 dark:text-cyan-300' : 'text-gray-700 dark:text-zinc-200'}`}>
-                                                        {hasClaudePool ? `${stats.claude.avg5h}%` : '-'}
-                                                    </span>
-                                                </div>
-                                                <div className="h-1.5 w-full bg-gray-200/80 dark:bg-white/10 rounded-full overflow-hidden">
-                                                    <div
-                                                        className="h-full bg-gradient-to-r from-cyan-500 to-sky-400 rounded-full transition-all duration-300 shadow-[0_0_6px_rgba(6,182,212,0.5)]"
-                                                        style={{ width: `${hasClaudePool ? Math.min(stats.claude.avg5h, 100) : 0}%` }}
-                                                    />
-                                                </div>
-                                            </button>
-
-                                            {/* 7天周配额子卡槽 */}
-                                            <button
-                                                type="button"
-                                                onClick={() => setQuotaView('weekly')}
-                                                className={`p-2 rounded-xl border text-left transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-                                                    quotaView === 'weekly'
-                                                        ? 'bg-indigo-500/10 border-indigo-500/30 dark:bg-indigo-500/20 dark:border-indigo-500/50 shadow-xs'
-                                                        : 'bg-gray-50/70 hover:bg-gray-100/70 dark:bg-white/[0.04] dark:hover:bg-white/[0.08] border-gray-100 dark:border-white/[0.08]'
-                                                }`}
-                                            >
-                                                <div className="flex items-center justify-between text-[11px] mb-1.5">
-                                                    <span className={`text-[10px] font-medium ${quotaView === 'weekly' ? 'text-indigo-700 dark:text-indigo-300 font-bold' : 'text-gray-600 dark:text-zinc-400'}`}>
-                                                        {t('dashboard.view_mode_weekly', '7天周配额')}
-                                                    </span>
-                                                    <span className={`font-mono tabular-nums text-xs font-bold ${quotaView === 'weekly' ? 'text-indigo-700 dark:text-indigo-300' : 'text-gray-700 dark:text-zinc-200'}`}>
-                                                        {hasClaudePool ? `${stats.claude.avgWeekly}%` : '-'}
-                                                    </span>
-                                                </div>
-                                                <div className="h-1.5 w-full bg-gray-200/80 dark:bg-white/10 rounded-full overflow-hidden">
-                                                    <div
-                                                        className="h-full bg-gradient-to-r from-indigo-500 to-purple-400 rounded-full transition-all duration-300 shadow-[0_0_6px_rgba(99,102,241,0.5)]"
-                                                        style={{ width: `${hasClaudePool ? Math.min(stats.claude.avgWeekly, 100) : 0}%` }}
-                                                    />
-                                                </div>
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="pt-2.5 mt-2 border-t border-gray-100 dark:border-white/[0.08] text-[10px] text-gray-600 dark:text-zinc-400 flex items-center justify-between">
-                                    <span>{t('dashboard.claude_group_desc', '第三方多模态池')}</span>
-                                    {stats.claude.zeroWeeklyCount > 0 && (
-                                        <span className="text-rose-600 dark:text-rose-400 font-bold flex items-center gap-0.5 tabular-nums">
-                                            <AlertTriangle size={10} aria-hidden="true" /> {stats.claude.zeroWeeklyCount} {t('dashboard.circuit_break', '熔断')}
-                                        </span>
-                                    )}
-                                </div>
-                            </motion.div>
-
-                            {/* 卡片 4: 调度风控与健康水位 */}
-                            <motion.div
-                                whileHover={{ y: -2 }}
-                                transition={{ duration: 0.15 }}
-                                role="button"
-                                tabIndex={0}
-                                onClick={() => navigate('/accounts', { state: { filter: 'abnormal' } })}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                        e.preventDefault();
-                                        navigate('/accounts', { state: { filter: 'abnormal' } });
-                                    }
-                                }}
-                                className="bg-white dark:bg-[#15161b] rounded-2xl p-5 shadow-sm dark:shadow-xl dark:shadow-black/40 border border-gray-100 dark:border-white/[0.10] flex flex-col justify-between cursor-pointer group hover:border-purple-300 dark:hover:border-purple-800/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
-                                title={t('dashboard.view_abnormal_accounts', '点击前往账号列表查看异常与风控详情')}
-                            >
-                                <div className="space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2">
-                                            <div className="p-1.5 rounded-lg bg-purple-50 dark:bg-purple-500/15 text-purple-700 dark:text-purple-400 border border-transparent dark:border-purple-500/20">
-                                                <Activity className="w-4 h-4" aria-hidden="true" />
-                                            </div>
-                                            <span className="text-xs font-bold text-gray-800 dark:text-zinc-200">
-                                                {t('dashboard.health_and_risk', '健康度 & 风控')}
-                                            </span>
-                                        </div>
-                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                            stats.abnormal === 0
-                                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border dark:border-emerald-500/30'
-                                                : 'bg-rose-50 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 dark:border dark:border-rose-500/40'
-                                        }`}>
-                                            {stats.abnormal === 0
-                                                ? t('dashboard.health_all_green', '全绿无风险')
-                                                : t('dashboard.abnormal_badge', { count: stats.abnormal, defaultValue: `${stats.abnormal} 异常` })
-                                            }
-                                        </span>
-                                    </div>
-
-                                    {/* 核心大字 */}
-                                    <div className="flex items-baseline justify-between">
-                                        <div>
-                                            <span className="text-3xl font-black font-mono tabular-nums tracking-tight text-gray-900 dark:text-white">
-                                                {Math.round((stats.available / (stats.total || 1)) * 100)}%
-                                            </span>
-                                            <span className="text-[11px] text-gray-600 dark:text-zinc-400 block mt-0.5">
-                                                {t('dashboard.health_available_rate', '健康可用率')}
-                                            </span>
-                                        </div>
-                                    </div>
-
-                                    {/* 按实际账号规模（上限 12 格）量化健康胶囊柱 */}
-                                    <div className="pt-2">
-                                        {(() => {
-                                            const total = stats.total || 1;
-                                            const barCount = stats.total > 0 && stats.total < 12 ? stats.total : 12;
-                                            const availableCount = stats.available;
-                                            const abnormalCount = stats.abnormal;
-                                            const disabledCount = Math.max(0, stats.total - availableCount - abnormalCount);
-
-                                            const shares = [
-                                                { type: 'available', count: availableCount, raw: (availableCount / total) * barCount },
-                                                { type: 'disabled', count: disabledCount, raw: (disabledCount / total) * barCount },
-                                                { type: 'abnormal', count: abnormalCount, raw: (abnormalCount / total) * barCount },
-                                            ];
-
-                                            const bars = shares.map((s) => ({
-                                                type: s.type,
-                                                floor: Math.floor(s.raw),
-                                                remainder: s.raw - Math.floor(s.raw),
-                                                count: s.count > 0 ? Math.max(1, Math.floor(s.raw)) : 0,
-                                            }));
-
-                                            let currentTotal = bars.reduce((acc, b) => acc + b.count, 0);
-                                            if (currentTotal > barCount) {
-                                                while (currentTotal > barCount) {
-                                                    const candidates = bars.filter((b) => b.count > 1).sort((a, b) => a.remainder - b.remainder);
-                                                    if (candidates.length > 0) {
-                                                        candidates[0].count--;
-                                                        currentTotal--;
-                                                    } else break;
-                                                }
-                                            } else if (currentTotal < barCount) {
-                                                while (currentTotal < barCount) {
-                                                    const candidates = [...bars].sort((a, b) => b.remainder - a.remainder);
-                                                    candidates[0].count++;
-                                                    currentTotal++;
-                                                }
-                                            }
-
-                                            const availableBars = bars.find((b) => b.type === 'available')?.count || 0;
-                                            const abnormalBars = bars.find((b) => b.type === 'abnormal')?.count || 0;
-
-                                            return (
-                                                <div
-                                                    className="flex items-center justify-between gap-1 h-14 px-2 py-2 bg-gray-50 dark:bg-black/40 rounded-xl border border-gray-100 dark:border-white/[0.08]"
-                                                    title={`${availableCount} ${t('dashboard.available_accounts_unit', '可用')} · ${disabledCount} ${t('dashboard.disabled_accounts', '停用')} · ${abnormalCount} ${t('dashboard.abnormal_accounts', '异常')}`}
-                                                >
-                                                    {Array.from({ length: barCount }).map((_, idx) => {
-                                                        let colorClass = 'bg-gray-200 dark:bg-white/10';
-                                                        if (idx < availableBars) {
-                                                            colorClass = 'bg-emerald-600 dark:bg-emerald-400';
-                                                        } else if (idx >= barCount - abnormalBars) {
-                                                            colorClass = 'bg-rose-500 motion-safe:animate-pulse dark:shadow-[0_0_8px_rgba(244,63,94,0.6)]';
-                                                        }
-
-                                                        return (
-                                                            <div
-                                                                key={idx}
-                                                                className={`flex-1 h-full rounded-full transition-all duration-200 ${colorClass}`}
-                                                            />
-                                                        );
-                                                    })}
-                                                </div>
-                                            );
-                                        })()}
-                                    </div>
-                                </div>
-
-                                <div className="pt-2.5 mt-2 border-t border-gray-100 dark:border-white/[0.08] text-[10px] text-gray-600 dark:text-zinc-400 flex items-center justify-between">
-                                    <span>
-                                        {stats.abnormal > 0
-                                            ? t('dashboard.abnormal_accounts_has_risk', '⚠ 需处理风控验证 / 封禁')
-                                            : t('dashboard.abnormal_accounts_no_risk', '✓ 零风控异常账号')
-                                        }
-                                    </span>
-                                    <span className="font-mono tabular-nums font-bold text-gray-700 dark:text-zinc-200">
-                                        {stats.available}/{stats.total}
-                                    </span>
-                                </div>
-                            </motion.div>
-                        </div>
+                {/* The moment of this screen: how much model capacity the pool has left */}
+                <section className="rounded-2xl border border-night-950/[0.08] dark:border-white/[0.08] bg-white dark:bg-night-900">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-night-950/[0.08] dark:divide-white/[0.08]">
+                        <CapacityPanel
+                            title={t('accounts.quota_group_gemini', 'Gemini 模型')}
+                            caption={t('dashboard.gemini_group_desc', '包含 Pro / Flash / 绘图')}
+                            value={geminiQuotaValue}
+                            valueLabel={geminiQuotaLabel}
+                            fiveHour={stats.gemini.avg5h}
+                            weekly={stats.gemini.avgWeekly}
+                            view={quotaView}
+                            onSelectView={setQuotaView}
+                            exhausted={stats.gemini.zeroWeeklyCount}
+                            labels={{
+                                fiveHour: t('dashboard.view_mode_5h', '5H 滚动'),
+                                weekly: t('dashboard.view_mode_weekly', '7天周配额'),
+                                sufficient: t('dashboard.quota_sufficient_short', '充足'),
+                                tight: t('dashboard.quota_tight_short', '偏紧'),
+                                exhausted: t('dashboard.circuit_break', '熔断'),
+                            }}
+                        />
+                        <CapacityPanel
+                            title={t('accounts.quota_group_claude', 'Claude & GPT')}
+                            caption={t('dashboard.claude_group_desc', '第三方多模态池')}
+                            value={claudeQuotaValue}
+                            valueLabel={claudeQuotaLabel}
+                            fiveHour={stats.claude.avg5h}
+                            weekly={stats.claude.avgWeekly}
+                            view={quotaView}
+                            onSelectView={setQuotaView}
+                            exhausted={stats.claude.zeroWeeklyCount}
+                            labels={{
+                                fiveHour: t('dashboard.view_mode_5h', '5H 滚动'),
+                                weekly: t('dashboard.view_mode_weekly', '7天周配额'),
+                                sufficient: t('dashboard.quota_sufficient_short', '充足'),
+                                tight: t('dashboard.quota_tight_short', '偏紧'),
+                                exhausted: t('dashboard.circuit_break', '熔断'),
+                            }}
+                        />
                     </div>
+                </section>
 
-                {/* 双栏布局 */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Account in use and the recommended switch */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <CurrentAccount
                         account={currentAccount}
                         accounts={accounts}
@@ -956,10 +597,173 @@ function Dashboard() {
                         onSwitch={handleSwitch}
                     />
                 </div>
-
-                {/* 快速链接已精简并入顶部/卡片 */}
             </motion.div>
         </div>
+    );
+}
+
+/** Some locale strings carry a leading ✓ or ⚠; the screen shows status with color, not symbols. */
+function stripSymbol(text: string) {
+    return text.replace(/^[\s✓✔⚠️!]+/u, '');
+}
+
+function Segmented({ children, ariaLabel }: { children: ReactNode; ariaLabel: string }) {
+    return (
+        <div
+            role="group"
+            aria-label={ariaLabel}
+            className="h-9 flex items-center gap-0.5 p-0.5 rounded-[10px] border border-night-950/[0.08] dark:border-white/[0.08] bg-night-100/60 dark:bg-night-900"
+        >
+            {children}
+        </div>
+    );
+}
+
+function SegmentButton({ active, onClick, title, children }: { active: boolean; onClick: () => void; title?: string; children: ReactNode }) {
+    return (
+        <button
+            type="button"
+            aria-pressed={active}
+            onClick={onClick}
+            title={title}
+            className={`h-full px-3 rounded-lg text-[13px] flex items-center gap-2 transition-colors ${
+                active
+                    ? 'bg-white text-night-950 shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:bg-night-800 dark:text-night-50 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    : 'text-night-600 hover:text-night-950 dark:text-night-400 dark:hover:text-night-100'
+            }`}
+        >
+            {children}
+        </button>
+    );
+}
+
+interface StatCardProps {
+    label: string;
+    value: ReactNode;
+    unit?: string;
+    note: string;
+    tone?: 'neutral' | 'negative';
+    action?: { label: string; onClick: () => void; title?: string };
+    share?: { available: number; paused: number; abnormal: number; total: number };
+}
+
+function StatCard({ label, value, unit, note, tone = 'neutral', action, share }: StatCardProps) {
+    return (
+        <div className="rounded-2xl border border-night-950/[0.08] dark:border-white/[0.08] bg-white dark:bg-night-900 p-5 flex flex-col gap-3 min-h-[148px]">
+            <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] text-night-600 dark:text-night-400">{label}</span>
+                {action && (
+                    <button
+                        type="button"
+                        onClick={action.onClick}
+                        title={action.title}
+                        className="h-6 px-2 -mr-2 rounded-md text-xs text-night-600 dark:text-night-400 hover:text-night-950 dark:hover:text-night-50 hover:bg-night-100 dark:hover:bg-night-800 flex items-center gap-1 transition-colors"
+                    >
+                        <span>{action.label}</span>
+                        <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                )}
+            </div>
+            <div className="flex items-baseline gap-2">
+                <span
+                    className={`text-[32px] leading-none font-medium tabular-nums ${
+                        tone === 'negative' ? 'text-red-600 dark:text-[#e5484d]' : 'text-night-950 dark:text-night-50'
+                    }`}
+                >
+                    {value}
+                </span>
+                {unit && <span className="text-sm tabular-nums text-night-500">{unit}</span>}
+            </div>
+            {share && share.total > 0 && (
+                <div className="flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
+                    {share.available > 0 && <div className="h-full rounded-full bg-emerald-500 dark:bg-[#4cc38a]" style={{ flexGrow: share.available }} />}
+                    {share.paused > 0 && <div className="h-full rounded-full bg-night-300 dark:bg-night-700" style={{ flexGrow: share.paused }} />}
+                    {share.abnormal > 0 && <div className="h-full rounded-full bg-red-500 dark:bg-[#e5484d]" style={{ flexGrow: share.abnormal }} />}
+                </div>
+            )}
+            <p className="mt-auto text-xs text-night-500 dark:text-night-500 truncate" title={note}>{note}</p>
+        </div>
+    );
+}
+
+interface CapacityPanelProps {
+    title: string;
+    caption: string;
+    value: number | null;
+    valueLabel: string;
+    fiveHour: number;
+    weekly: number;
+    view: DashboardQuotaView;
+    onSelectView: (view: DashboardQuotaView) => void;
+    exhausted: number;
+    labels: { fiveHour: string; weekly: string; sufficient: string; tight: string; exhausted: string };
+}
+
+function CapacityPanel({ title, caption, value, valueLabel, fiveHour, weekly, view, onSelectView, exhausted, labels }: CapacityPanelProps) {
+    const status = value === null ? null : value >= 50 ? 'ok' : 'tight';
+    return (
+        <div className="p-6 flex flex-col gap-6">
+            <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                    <h2 className="text-[15px] font-medium text-night-950 dark:text-night-50">{title}</h2>
+                    <p className="mt-0.5 text-xs text-night-500">{caption}</p>
+                </div>
+                {status && (
+                    <span className="flex items-center gap-2 text-xs text-night-600 dark:text-night-400 shrink-0">
+                        <span
+                            className={`w-1.5 h-1.5 rounded-full ${status === 'ok' ? 'bg-emerald-500 dark:bg-[#4cc38a]' : 'bg-amber-500'}`}
+                            aria-hidden="true"
+                        />
+                        {status === 'ok' ? labels.sufficient : labels.tight}
+                    </span>
+                )}
+            </div>
+
+            <div className="flex items-baseline gap-3">
+                <span className="text-[56px] leading-none font-normal tracking-[-0.03em] tabular-nums text-night-950 dark:text-night-50">
+                    {value === null ? '–' : value}
+                    {value !== null && <span className="text-[28px] text-night-500 tracking-normal ml-1">%</span>}
+                </span>
+                <span className="text-[13px] text-night-600 dark:text-night-400">{valueLabel}</span>
+            </div>
+
+            <div className="space-y-3">
+                <CapacityBar label={labels.fiveHour} value={fiveHour} active={view === '5h'} onClick={() => onSelectView('5h')} disabled={value === null} />
+                <CapacityBar label={labels.weekly} value={weekly} active={view === 'weekly'} onClick={() => onSelectView('weekly')} disabled={value === null} />
+            </div>
+
+            {exhausted > 0 && (
+                <p className="flex items-center gap-2 text-xs text-red-600 dark:text-[#e5484d]">
+                    <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    <span className="tabular-nums">{exhausted} {labels.exhausted}</span>
+                </p>
+            )}
+        </div>
+    );
+}
+
+function CapacityBar({ label, value, active, onClick, disabled }: { label: string; value: number; active: boolean; onClick: () => void; disabled?: boolean }) {
+    const width = Math.max(0, Math.min(value, 100));
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            aria-pressed={active}
+            className="group w-full grid grid-cols-[96px_1fr_48px] items-center gap-4 text-left rounded-md -mx-2 px-2 py-1 hover:bg-night-100/70 dark:hover:bg-white/[0.03] transition-colors"
+        >
+            <span className={`text-xs ${active ? 'text-night-950 dark:text-night-50' : 'text-night-600 dark:text-night-400'}`}>{label}</span>
+            <span className="relative h-1.5 rounded-full bg-night-100 dark:bg-white/[0.06] overflow-hidden">
+                <span
+                    className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-500 ${
+                        disabled ? 'bg-transparent' : active ? 'bg-signal-600 dark:bg-signal-400' : 'bg-night-400 dark:bg-night-600'
+                    }`}
+                    style={{ width: `${disabled ? 0 : width}%` }}
+                />
+            </span>
+            <span className={`font-mono text-xs text-right tabular-nums ${active ? 'text-night-950 dark:text-night-50' : 'text-night-500'}`}>
+                {disabled ? '–' : `${value}%`}
+            </span>
+        </button>
     );
 }
 

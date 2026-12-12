@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Antigravity Tools",
+  "productName": "AGENTES MANEGER",
   "version": "5.0.6",
   "identifier": "com.lbjlaq.antigravity-tools",
   "build": {
@@ -15,7 +15,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Antigravity Tools",
+        "title": "AGENTES MANEGER",
         "width": 1024,
         "height": 700,
         "titleBarStyle": "Overlay",
@@ -25,7 +25,7 @@
       },
       {
         "label": "mini",
-        "title": "Antigravity Mini",
+        "title": "AGENTES MANEGER Mini",
         "url": "index.html?mini=1",
         "width": 360,
         "height": 360,

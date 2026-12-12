@@ -2,20 +2,13 @@ import { createBrowserRouter, RouterProvider, Navigate } from 'react-router-dom'
 
 import Layout from './components/layout/Layout';
 import Dashboard from './pages/Dashboard';
-import Accounts from './pages/Accounts';
-import Settings from './pages/Settings';
-import ApiProxy from './pages/ApiProxy';
-import Monitor from './pages/Monitor';
-import TokenStats from './pages/TokenStats';
-import Security from './pages/Security';
+import RouteErrorPage from './components/common/RouteErrorPage';
 import ThemeManager from './components/common/ThemeManager';
 import ZoomManager from './components/common/ZoomManager';
-import UserToken from './pages/UserToken';
-import { ApiKeyFun } from './pages/ApiKeyFun';
 import { UpdateNotification } from './components/UpdateNotification';
 import SuggestionDeleteThinkingModal from './components/common/SuggestionDeleteThinkingModal';
 import DebugConsole from './components/debug/DebugConsole';
-import { useEffect, useState } from 'react';
+import { lazy, useEffect, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { useConfigStore, normalizeLanguageCode } from './stores/useConfigStore';
 import { useAccountStore } from './stores/useAccountStore';
@@ -33,6 +26,21 @@ import {
 import MiniView from './components/layout/MiniView';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
+// Pages other than the dashboard are split into their own chunks and loaded on
+// first visit, which keeps startup light (the app used to ship one ~4 MB bundle).
+const Accounts = lazy(() => import('./pages/Accounts'));
+const ApiProxy = lazy(() => import('./pages/ApiProxy'));
+const Monitor = lazy(() => import('./pages/Monitor'));
+const TokenStats = lazy(() => import('./pages/TokenStats'));
+const UserToken = lazy(() => import('./pages/UserToken'));
+const ApiKeyFun = lazy(() => import('./pages/ApiKeyFun').then((m) => ({ default: m.ApiKeyFun })));
+const Security = lazy(() => import('./pages/Security'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Central = lazy(() => import('./pages/Central'));
+const NativeAgents = lazy(() => import('./pages/NativeAgents'));
+const Orchestration = lazy(() => import('./pages/Orchestration'));
+const UiGenerator = lazy(() => import('./pages/UiGenerator'));
+
 // 官方 Hub 更新提示每进程只飘一次（避免 React StrictMode 双挂载重复弹）
 let hubUpdateNoticeShown = false;
 
@@ -40,47 +48,76 @@ const router = createBrowserRouter([
   {
     path: '/',
     element: <Layout />,
-    errorElement: <Navigate to="/" replace />,
+    errorElement: <RouteErrorPage />,
     children: [
       {
         index: true,
         element: <Dashboard />,
+        errorElement: <RouteErrorPage />,
       },
       {
         path: 'index.html',
         element: <Navigate to="/" replace />,
       },
       {
+        path: 'central',
+        element: <Central />,
+        errorElement: <RouteErrorPage />,
+      },
+      {
         path: 'accounts',
         element: <Accounts />,
+        errorElement: <RouteErrorPage />,
+      },
+      {
+        path: 'native-agents',
+        element: <NativeAgents />,
+        errorElement: <RouteErrorPage />,
+      },
+      {
+        path: 'orchestration',
+        element: <Orchestration />,
+        errorElement: <RouteErrorPage />,
       },
       {
         path: 'api-proxy',
         element: <ApiProxy />,
+        errorElement: <RouteErrorPage />,
       },
       {
         path: 'monitor',
         element: <Monitor />,
+        errorElement: <RouteErrorPage />,
       },
       {
         path: 'token-stats',
         element: <TokenStats />,
+        errorElement: <RouteErrorPage />,
       },
       {
         path: 'user-token',
         element: <UserToken />,
+        errorElement: <RouteErrorPage />,
       },
       {
         path: 'apikey-fun',
         element: <ApiKeyFun />,
+        errorElement: <RouteErrorPage />,
+      },
+      {
+        path: 'ui-generator',
+        element: <UiGenerator />,
+        errorElement: <RouteErrorPage />,
       },
       {
         path: 'security',
         element: <Security />,
+        errorElement: <RouteErrorPage />,
       },
       {
         path: 'settings',
         element: <Settings />,
+        errorElement: <RouteErrorPage />,
       },
       {
         path: '*',

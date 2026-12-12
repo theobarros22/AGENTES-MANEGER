@@ -973,6 +973,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            modules::native_agents::native_agents_command,
             greet,
             // Account management commands
             commands::list_accounts,
@@ -1025,6 +1026,7 @@ pub fn run() {
             commands::get_antigravity_cache_paths,
             commands::open_data_folder,
             commands::get_data_dir_path,
+            modules::orchestration::orchestration_command,
             commands::get_internal_error_log_path,
             commands::get_internal_error_log_disk_size,
             commands::set_data_dir,
@@ -1075,6 +1077,8 @@ pub fn run() {
             commands::proxy::get_thinking_store_count,
             commands::proxy::get_proxy_db_disk_size,
             commands::proxy::test_model_connectivity,
+            modules::central::central_command,
+            modules::ui_generator::ui_generator_generate,
             commands::proxy::generate_api_key,
             commands::proxy::reload_proxy_accounts,
             commands::proxy::update_model_mapping,

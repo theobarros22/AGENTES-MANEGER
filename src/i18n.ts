@@ -1,21 +1,70 @@
-import i18n from "i18next";
+import i18n, { type BackendModule, type ResourceKey } from "i18next";
 import { initReactI18next } from "react-i18next";
 import LanguageDetector from "i18next-browser-languagedetector";
 
+// English is the fallback language, so it stays in the main bundle.
+// Every other locale is a separate chunk that is only downloaded when that
+// language is actually used (the locale files add up to ~2 MB of JSON).
 import en from "./locales/en.json";
-import zh from "./locales/zh.json";
-import zhTW from "./locales/zh-TW.json";
-import ja from "./locales/ja.json";
-import tr from "./locales/tr.json";
-import vi from "./locales/vi.json";
-import pt from "./locales/pt.json";
-import ru from "./locales/ru.json";
-import ko from "./locales/ko.json";
-import ar from "./locales/ar.json";
-import es from "./locales/es.json";
-import my from "./locales/my.json";
 
-i18n
+type LocaleLoader = () => Promise<{ default: ResourceKey }>;
+
+const LOCALE_LOADERS: Record<string, LocaleLoader> = {
+    zh: () => import("./locales/zh.json"),
+    "zh-TW": () => import("./locales/zh-TW.json"),
+    ja: () => import("./locales/ja.json"),
+    tr: () => import("./locales/tr.json"),
+    vi: () => import("./locales/vi.json"),
+    pt: () => import("./locales/pt.json"),
+    ru: () => import("./locales/ru.json"),
+    ko: () => import("./locales/ko.json"),
+    ar: () => import("./locales/ar.json"),
+    es: () => import("./locales/es.json"),
+    my: () => import("./locales/my.json"),
+};
+
+// Regional codes that share a locale file.
+const LOCALE_ALIASES: Record<string, string> = {
+    "zh-CN": "zh",
+    "vi-VN": "vi",
+    "pt-BR": "pt",
+    "es-ES": "es",
+    "es-MX": "es",
+    ms: "my",
+    "ms-MY": "my",
+};
+
+export const resolveLocaleFile = (language: string): string =>
+    LOCALE_ALIASES[language] ?? language;
+
+const lazyLocaleBackend: BackendModule = {
+    type: "backend",
+    init() {},
+    read(language, _namespace, callback) {
+        const code = resolveLocaleFile(language);
+        if (code === "en") {
+            callback(null, en);
+            return;
+        }
+        const load = LOCALE_LOADERS[code];
+        if (!load) {
+            // Unknown code (e.g. "pt" generic lookups for unsupported regions): fall back to English.
+            callback(null, {});
+            return;
+        }
+        load()
+            .then((module) => callback(null, module.default))
+            .catch((error) => callback(error, false));
+    },
+};
+
+/**
+ * Resolves once the detected language (and the English fallback) are loaded.
+ * main.tsx waits for it before the first render, so users never see a flash
+ * of English before their own language arrives.
+ */
+export const i18nReady = i18n
+    .use(lazyLocaleBackend)
     // detect user language
     // learn more: https://github.com/i18next/i18next-browser-languagedetector
     .use(LanguageDetector)
@@ -28,68 +77,23 @@ i18n
             en: {
                 translation: en,
             },
-            zh: {
-                translation: zh,
-            },
-            "zh-TW": {
-                translation: zhTW,
-            },
-            ja: {
-                translation: ja,
-            },
-            tr: {
-                translation: tr,
-            },
-            // Handling 'zh-CN' as 'zh'
-            "zh-CN": {
-                translation: zh,
-            },
-            vi: {
-                translation: vi,
-            },
-            "vi-VN": {
-                translation: vi,
-            },
-            pt: {
-                translation: pt,
-            },
-            "pt-BR": {
-                translation: pt,
-            },
-            ru: {
-                translation: ru,
-            },
-            ko: {
-                translation: ko,
-            },
-            ar: {
-                translation: ar,
-            },
-            es: {
-                translation: es,
-            },
-            "es-ES": {
-                translation: es,
-            },
-            "es-MX": {
-                translation: es,
-            },
-            my: {
-                translation: my,
-            },
-            "ms": {
-                translation: my,
-            },
-            "ms-MY": {
-                translation: my,
-            },
         },
+        // Keep the bundled English resources and load the rest through the backend.
+        partialBundledLanguages: true,
         fallbackLng: "en",
         debug: false, // Set to true for development
 
         interpolation: {
             escapeValue: false, // not needed for react as it escapes by default
         },
+        react: {
+            // Language switches load a chunk first; keep showing the current
+            // language meanwhile instead of suspending the whole tree.
+            useSuspense: false,
+        },
+    })
+    .catch((error) => {
+        console.error("Failed to initialise i18n:", error);
     });
 
 export default i18n;

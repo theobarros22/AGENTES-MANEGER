@@ -1,0 +1,8 @@
+__pycache__/
+!test_manager.py
+*.pyc
+data/
+*.sqlite3*
+profiles/
+auth.json
+.credentials.json

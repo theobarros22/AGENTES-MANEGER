@@ -21,11 +21,9 @@ export const MAX_MODEL_PRIORITY_ENTRIES = 256;
 
 const MODEL_PRIORITY_KEY_REGEX = /^[a-z0-9][a-z0-9._/:@-]{0,127}$/;
 
+// 逐层剥离：复合后缀（如 -tiered-xhigh）会先剥 -xhigh 再剥 -tiered，
+// 保留中间的 "xxx-tiered" 系列 ID 供系列优先级匹配。
 const TIER_SUFFIXES = [
-    '-tiered-xhigh',
-    '-tiered-high',
-    '-tiered-medium',
-    '-tiered-low',
     '-extra-low',
     '-xhigh',
     '-high',

@@ -1,0 +1,590 @@
+//! Pilot acceptance scenarios (plan §9 items 1–4) driven through the real `dispatch` entry
+//! point, a throwaway Git repository and a scripted test executor. No real CLI account is used.
+use super::*;
+use std::process::Command;
+use std::time::Instant;
+
+const VERIFY: &str = r#"test "$(cat value.txt)" = 2 && echo "valor=$(cat value.txt)" > "$ORQ_EVIDENCE_DIR/result.txt""#;
+
+/// Attempt 1 writes a wrong value but claims success; attempt 2 writes the right value and then
+/// leaves an uncommitted change that would break the test if verification used the worktree.
+const EXECUTOR: &str = r#"
+set -e
+if [ "$ORQ_ATTEMPT" = 1 ]; then v=3; else v=2; fi
+echo $v > value.txt
+git add value.txt
+git -c user.name=executor -c user.email=executor@local commit -qm "tentativa $ORQ_ATTEMPT"
+if [ "$ORQ_ATTEMPT" != 1 ]; then echo 9 > value.txt; fi
+printf '{"summary":"valor ajustado para %s","claimedStatus":"passed"}' $v > "$ORQ_HANDOFF"
+"#;
+
+fn sh(dir: &Path, script: &str) {
+    let ok = Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "falhou: {script}");
+}
+
+fn fixture() -> (tempfile::TempDir, PathBuf, Arc<Orchestrator>) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    sh(
+        &repo,
+        "git init -q -b main && echo 1 > value.txt && git add . && \
+         git -c user.name=t -c user.email=t@local commit -qm base",
+    );
+    let orch = Orchestrator::open(dir.path().join("orq")).unwrap();
+    (dir, repo, orch)
+}
+
+fn call(orch: &Arc<Orchestrator>, payload: Value) -> Value {
+    orch.dispatch(payload.clone())
+        .unwrap_or_else(|e| panic!("{payload} -> {e}"))
+}
+
+fn wait_stage(orch: &Arc<Orchestrator>, task: &str, stage: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let view = call(orch, json!({"action": "get_task", "taskId": task}));
+        if view["stage"] == stage {
+            return view;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "tempo esgotado esperando {stage}; etapa atual {}: {}",
+            view["stage"],
+            view["lastReason"]
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn transitions(orch: &Arc<Orchestrator>, task: &str) -> usize {
+    orch.lock_state()
+        .events
+        .iter()
+        .filter(|e| e.task_id == task)
+        .count()
+}
+
+#[test]
+fn pilot_flow_failure_fix_clean_checkout_new_sha_and_idempotent_confirmation() {
+    let (_dir, repo, orch) = fixture();
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Piloto", "repoPath": repo,
+               "baseRef": "main", "verifyCommand": VERIFY, "executorCommand": EXECUTOR}),
+    );
+    let base = git::head(&repo).unwrap();
+    let task = call(
+        &orch,
+        json!({"action": "create_task", "projectId": project["id"], "title": "Ajustar valor"}),
+    );
+    let id = task["id"].as_str().unwrap().to_string();
+    assert_eq!(task["stage"], "queued");
+    assert_eq!(task["nextActions"][0]["action"], "start");
+
+    // Start twice: one transition, worktree bound to branch and verified base SHA.
+    let started = call(&orch, json!({"action": "start", "taskId": id}));
+    let again = call(&orch, json!({"action": "start", "taskId": id}));
+    assert_eq!(again["duplicate"], true);
+    assert_eq!(started["worktree"]["baseSha"], base);
+    assert_eq!(started["worktree"]["branch"], format!("orq/{id}"));
+    let wt = PathBuf::from(started["worktree"]["path"].as_str().unwrap());
+
+    // Attempt 1: implementer claims success, measured check fails → back to correction.
+    let fixing = wait_stage(&orch, &id, "fixing");
+    let d1 = &fixing["currentDelivery"];
+    assert_eq!(d1["claimedStatus"], "passed");
+    assert_eq!(d1["check"]["status"], "failed");
+    assert_eq!(d1["check"]["exitCode"], 1);
+    assert_eq!(d1["check"]["testedSha"], d1["headSha"]);
+    assert_eq!(fixing["attempt"], 1);
+    assert!(fixing["waitingReason"]
+        .as_str()
+        .unwrap()
+        .contains("Teste falhou"));
+    // An approval of a failed SHA is impossible.
+    assert!(orch
+        .dispatch(
+            json!({"action": "decide", "taskId": id, "sha": d1["headSha"],
+                         "choice": "approve", "actor": "revisor"})
+        )
+        .is_err());
+
+    // Retry confirmed twice for the same attempt → single new attempt.
+    call(
+        &orch,
+        json!({"action": "retry", "taskId": id, "attempt": 1}),
+    );
+    let dup = call(
+        &orch,
+        json!({"action": "retry", "taskId": id, "attempt": 1}),
+    );
+    assert_eq!(dup["duplicate"], true);
+
+    // Attempt 2 commits value 2 and leaves `9` uncommitted in the worktree.
+    let review = wait_stage(&orch, &id, "in_review");
+    assert_eq!(review["attempt"], 2);
+    let d2 = review["currentDelivery"].clone();
+    let sha2 = d2["headSha"].as_str().unwrap().to_string();
+    assert_eq!(d2["check"]["status"], "passed");
+    assert_eq!(d2["check"]["testedSha"], sha2.as_str());
+    assert_eq!(
+        std::fs::read_to_string(wt.join("value.txt"))
+            .unwrap()
+            .trim(),
+        "9"
+    );
+    assert_eq!(review["worktreeDirty"], true);
+    assert!(d2["pending"][0]
+        .as_str()
+        .unwrap()
+        .contains("não commitadas"));
+    assert!(review["diff"].as_str().unwrap().contains("+2"));
+    assert_eq!(d2["changedFiles"], json!(["value.txt"]));
+    // Exclusive checkout removed; evidence kept.
+    assert!(!Path::new(d2["check"]["checkoutPath"].as_str().unwrap()).exists());
+    let evidence = orch
+        .evidence_dir(&id)
+        .join("checks")
+        .join(d2["id"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(evidence.join("result.txt"))
+            .unwrap()
+            .trim(),
+        "valor=2"
+    );
+
+    // Same approval confirmed twice (and concurrently) → one decision, one transition.
+    let before = transitions(&orch, &id);
+    let approve = json!({"action": "decide", "taskId": id, "sha": sha2,
+                         "choice": "approve", "actor": "revisor"});
+    let handles: Vec<_> = (0..3)
+        .map(|_| {
+            let (o, p) = (orch.clone(), approve.clone());
+            std::thread::spawn(move || o.dispatch(p).unwrap())
+        })
+        .collect();
+    let results: Vec<Value> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(
+        results.iter().filter(|r| r["duplicate"] == false).count(),
+        1
+    );
+    assert_eq!(transitions(&orch, &id) - before, 1);
+    let ready = call(&orch, json!({"action": "get_task", "taskId": id}));
+    assert_eq!(ready["stage"], "ready");
+    assert_eq!(ready["approvedSha"], sha2.as_str());
+
+    // The commit changes after approval: integration of the old SHA is refused.
+    sh(
+        &wt,
+        "git checkout -q -- value.txt && echo nota > NOTA.md && git add NOTA.md && \
+         git -c user.name=t -c user.email=t@local commit -qm extra",
+    );
+    let sha3 = git::head(&wt).unwrap();
+    let err = orch
+        .dispatch(json!({"action": "integrate", "taskId": id, "sha": sha2, "actor": "integrador"}))
+        .unwrap_err();
+    assert!(err.contains("nova entrega"), "{err}");
+
+    // New delivery → new check → previous approval does not carry over.
+    call(
+        &orch,
+        json!({"action": "deliver", "taskId": id, "summary": "nota adicionada"}),
+    );
+    let review3 = wait_stage(&orch, &id, "in_review");
+    assert_eq!(
+        review3["currentDelivery"]["check"]["testedSha"],
+        sha3.as_str()
+    );
+    assert!(review3["approvedSha"].is_null());
+    assert!(orch
+        .dispatch(json!({"action": "integrate", "taskId": id, "sha": sha3, "actor": "integrador"}))
+        .is_err());
+    // Re-delivering the same SHA is refused (no duplicate verification).
+    assert!(orch
+        .dispatch(json!({"action": "deliver", "taskId": id}))
+        .is_err());
+
+    call(
+        &orch,
+        json!({"action": "decide", "taskId": id, "sha": sha3,
+                       "choice": "approve", "actor": "revisor"}),
+    );
+    let integrate =
+        json!({"action": "integrate", "taskId": id, "sha": sha3, "actor": "integrador"});
+    let first = call(&orch, integrate.clone());
+    let second = call(&orch, integrate);
+    assert_eq!(first["duplicate"], false);
+    assert_eq!(second["duplicate"], true);
+    let done = call(&orch, json!({"action": "get_task", "taskId": id}));
+    assert_eq!(done["stage"], "integrated");
+    let decisions = done["decisions"].as_array().unwrap();
+    assert_eq!(decisions.len(), 3); // approve sha2, approve sha3, integrate sha3
+    assert_eq!(decisions[2]["sha"], sha3.as_str());
+
+    // Every transition is recorded once and the state survives a reopen.
+    let stages: Vec<String> = done["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["to"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            "queued",
+            "running",
+            "verifying",
+            "fixing",
+            "running",
+            "verifying",
+            "in_review",
+            "ready",
+            "verifying",
+            "in_review",
+            "ready",
+            "integrated"
+        ]
+    );
+    let root = orch.root.clone();
+    drop(orch);
+    let reopened = Orchestrator::open(root).unwrap();
+    let view = call(&reopened, json!({"action": "get_task", "taskId": id}));
+    assert_eq!(view["stage"], "integrated");
+}
+
+#[test]
+fn two_tasks_get_separate_worktrees_and_restart_marks_runs_uncertain() {
+    let (_dir, repo, orch) = fixture();
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Externo", "repoPath": repo,
+               "verifyCommand": "sleep 3"}),
+    );
+    let mk = |title: &str| {
+        let t = call(
+            &orch,
+            json!({"action": "create_task", "projectId": project["id"], "title": title}),
+        );
+        t["id"].as_str().unwrap().to_string()
+    };
+    let (a, b) = (mk("A"), mk("B"));
+    let wa = call(&orch, json!({"action": "start", "taskId": a}));
+    let wb = call(&orch, json!({"action": "start", "taskId": b}));
+    assert_eq!(wa["executor"], "external");
+    assert_eq!(wa["nextActions"][0]["action"], "deliver");
+    assert_ne!(wa["worktree"]["path"], wb["worktree"]["path"]);
+    assert_ne!(wa["worktree"]["branch"], wb["worktree"]["branch"]);
+
+    // Nothing committed yet → delivery refused.
+    assert!(orch
+        .dispatch(json!({"action": "deliver", "taskId": a}))
+        .is_err());
+    let wt_a = PathBuf::from(wa["worktree"]["path"].as_str().unwrap());
+    sh(
+        &wt_a,
+        "echo a > a.txt && git add a.txt && git -c user.name=t -c user.email=t@local commit -qm a",
+    );
+    call(&orch, json!({"action": "deliver", "taskId": a}));
+    let view_a = wait_stage(&orch, &a, "verifying");
+    assert_eq!(view_a["currentDelivery"]["changedFiles"], json!(["a.txt"]));
+
+    // Simulated restart while the check is running: the link becomes uncertain.
+    let root = orch.root.clone();
+    let reopened = Orchestrator::open(root).unwrap();
+    let after = call(&reopened, json!({"action": "get_task", "taskId": a}));
+    assert_eq!(after["stage"], "uncertain");
+    assert_eq!(after["currentDelivery"]["check"]["status"], "error");
+    let after_b = call(&reopened, json!({"action": "get_task", "taskId": b}));
+    assert_eq!(after_b["stage"], "running"); // external executor: nothing was lost
+}
+
+/// Each candidate writes its own value; "Agente B" writes a wrong one and claims success.
+const CANDIDATE_EXECUTOR: &str = r#"
+set -e
+case "$ORQ_CANDIDATE" in "Agente B") v=3 ;; *) v=2 ;; esac
+echo $v > value.txt
+echo "$ORQ_CANDIDATE" > autor.txt
+git add value.txt autor.txt
+git -c user.name=executor -c user.email=executor@local commit -qm "$ORQ_CANDIDATE"
+printf '{"summary":"%s escreveu %s","claimedStatus":"passed"}' "$ORQ_CANDIDATE" $v > "$ORQ_HANDOFF"
+"#;
+
+#[test]
+fn compare_agents_verifies_each_sha_and_binds_winner_to_tested_sha() {
+    let (_dir, repo, orch) = fixture();
+    let base = git::head(&repo).unwrap();
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Comparar", "repoPath": repo,
+               "baseRef": "main", "verifyCommand": VERIFY, "executorCommand": CANDIDATE_EXECUTOR}),
+    );
+    let pid = project["id"].clone();
+    let cand = |n: usize| -> Vec<Value> {
+        (0..n)
+            .map(|i| json!({"label": format!("Agente {}", (b'A' + i as u8) as char)}))
+            .collect()
+    };
+    // Only 2 to 4 candidates, with distinct names.
+    for n in [1, 5] {
+        assert!(orch
+            .dispatch(json!({"action": "create_comparison", "projectId": pid,
+                             "title": "x", "candidates": cand(n)}))
+            .is_err());
+    }
+    assert!(orch
+        .dispatch(
+            json!({"action": "create_comparison", "projectId": pid, "title": "x",
+                         "candidates": [{"label": "Igual"}, {"label": "igual"}]})
+        )
+        .is_err());
+
+    // Agente C overrides the executor with an external one (delivers by hand).
+    let mut candidates = cand(3);
+    candidates[2]["executorCommand"] = json!("external");
+    let created = call(
+        &orch,
+        json!({"action": "create_comparison", "projectId": pid, "title": "Ajustar valor",
+               "brief": "valor deve ser 2", "candidates": candidates, "start": true}),
+    );
+    let cmp = created["id"].as_str().unwrap().to_string();
+    let c = created["candidates"].as_array().unwrap().clone();
+    assert_eq!(c.len(), 3);
+    let ids: Vec<String> = c.iter().map(|t| t["id"].as_str().unwrap().into()).collect();
+    for t in &c {
+        assert_eq!(t["comparisonId"], cmp.as_str());
+        assert_eq!(t["worktree"]["baseSha"], base.as_str());
+    }
+    let paths: std::collections::BTreeSet<_> = c
+        .iter()
+        .map(|t| t["worktree"]["path"].to_string())
+        .collect();
+    assert_eq!(paths.len(), 3, "cada agente na sua worktree");
+    assert_eq!(c[2]["executor"], "external");
+
+    // Starting again is harmless.
+    call(
+        &orch,
+        json!({"action": "start_comparison", "comparisonId": cmp}),
+    );
+
+    let a = wait_stage(&orch, &ids[0], "in_review");
+    let b = wait_stage(&orch, &ids[1], "fixing");
+    assert_eq!(b["currentDelivery"]["claimedStatus"], "passed");
+    assert_eq!(b["currentDelivery"]["check"]["status"], "failed");
+    let sha_a = a["currentDelivery"]["headSha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let sha_b = b["currentDelivery"]["headSha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(a["nextActions"][0]["action"], "pick_winner");
+
+    // External candidate C commits value 2 and delivers.
+    let wt_c = PathBuf::from(c[2]["worktree"]["path"].as_str().unwrap());
+    sh(
+        &wt_c,
+        "echo 2 > value.txt && echo c > c.txt && git add . && \
+         git -c user.name=t -c user.email=t@local commit -qm c",
+    );
+    call(
+        &orch,
+        json!({"action": "deliver", "taskId": ids[2], "summary": "manual"}),
+    );
+    let cv = wait_stage(&orch, &ids[2], "in_review");
+    let sha_c = cv["currentDelivery"]["headSha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let view = call(
+        &orch,
+        json!({"action": "get_comparison", "comparisonId": cmp}),
+    );
+    assert_eq!(view["status"], "awaiting_choice");
+    let eligible: Vec<bool> = view["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["eligible"].as_bool().unwrap())
+        .collect();
+    assert_eq!(eligible, [true, false, true]);
+    assert_eq!(view["candidates"][0]["metrics"]["filesChanged"], 2);
+    assert!(view["candidates"][0]["diff"]
+        .as_str()
+        .unwrap()
+        .contains("+2"));
+    let shared: Vec<&str> = view["sharedFiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["file"].as_str().unwrap())
+        .collect();
+    assert!(shared.contains(&"value.txt"));
+
+    // The failed candidate cannot win; candidates cannot be approved outside the comparison.
+    let pick = |task: &str, sha: &str| {
+        json!({"action": "pick_winner", "comparisonId": cmp, "taskId": task,
+               "sha": sha, "actor": "revisora"})
+    };
+    assert!(orch.dispatch(pick(&ids[1], &sha_b)).is_err());
+    let err = orch
+        .dispatch(json!({"action": "decide", "taskId": ids[0], "sha": sha_a,
+                         "choice": "approve", "actor": "revisora"}))
+        .unwrap_err();
+    assert!(err.contains("vencedor"), "{err}");
+    // Wrong SHA for the candidate is refused.
+    assert!(orch.dispatch(pick(&ids[0], &sha_c)).is_err());
+
+    // Winner chosen three times concurrently → one decision, others discarded once.
+    let handles: Vec<_> = (0..3)
+        .map(|_| {
+            let (o, p) = (orch.clone(), pick(&ids[0], &sha_a));
+            std::thread::spawn(move || o.dispatch(p).unwrap())
+        })
+        .collect();
+    let results: Vec<Value> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(
+        results.iter().filter(|r| r["duplicate"] == false).count(),
+        1
+    );
+
+    let view = call(
+        &orch,
+        json!({"action": "get_comparison", "comparisonId": cmp}),
+    );
+    assert_eq!(view["status"], "winner_chosen");
+    assert_eq!(view["winner"]["sha"], sha_a.as_str());
+    assert_eq!(view["winner"]["candidateLabel"], "Agente A");
+    let stages: Vec<&str> = view["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["stage"].as_str().unwrap())
+        .collect();
+    assert_eq!(stages, ["ready", "discarded", "discarded"]);
+    assert_eq!(view["candidates"][0]["approvedSha"], sha_a.as_str());
+    for loser in &ids[1..] {
+        let discards = orch
+            .lock_state()
+            .events
+            .iter()
+            .filter(|e| &e.task_id == loser && e.to == Stage::Discarded)
+            .count();
+        assert_eq!(discards, 1);
+    }
+    // A second winner is refused, and a discarded candidate cannot deliver or retry.
+    assert!(orch.dispatch(pick(&ids[2], &sha_c)).is_err());
+    assert!(orch
+        .dispatch(json!({"action": "deliver", "taskId": ids[2]}))
+        .is_err());
+    assert!(orch
+        .dispatch(json!({"action": "retry", "taskId": ids[1], "attempt": 1}))
+        .is_err());
+
+    // Integration stays bound to the tested SHA of the winner.
+    call(
+        &orch,
+        json!({"action": "integrate", "taskId": ids[0], "sha": sha_a, "actor": "integrador"}),
+    );
+    let view = call(
+        &orch,
+        json!({"action": "get_comparison", "comparisonId": cmp}),
+    );
+    assert_eq!(view["status"], "integrated");
+
+    // Everything survives a reopen; `list` carries the comparison summary.
+    let root = orch.root.clone();
+    drop(orch);
+    let reopened = Orchestrator::open(root).unwrap();
+    let list = call(&reopened, json!({"action": "list"}));
+    assert_eq!(list["comparisons"][0]["status"], "integrated");
+    assert_eq!(
+        list["comparisons"][0]["candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn winner_that_moves_after_choice_needs_a_new_check_and_choice() {
+    let (_dir, repo, orch) = fixture();
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Mover", "repoPath": repo,
+               "verifyCommand": VERIFY}),
+    );
+    let created = call(
+        &orch,
+        json!({"action": "create_comparison", "projectId": project["id"], "title": "T",
+               "candidates": [{"label": "A"}, {"label": "B"}], "start": true}),
+    );
+    let cmp = created["id"].as_str().unwrap().to_string();
+    let id = created["candidates"][0]["id"].as_str().unwrap().to_string();
+    let wt = PathBuf::from(
+        created["candidates"][0]["worktree"]["path"]
+            .as_str()
+            .unwrap(),
+    );
+    let commit = |msg: &str| {
+        sh(
+            &wt,
+            &format!(
+                "echo 2 > value.txt && echo {msg} >> notas.txt && git add . && \
+                 git -c user.name=t -c user.email=t@local commit -qm {msg}"
+            ),
+        )
+    };
+    commit("um");
+    call(&orch, json!({"action": "deliver", "taskId": id}));
+    let first = wait_stage(&orch, &id, "in_review")["currentDelivery"]["headSha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    commit("dois");
+    // The branch moved: choosing the old SHA is refused.
+    let pick = |sha: &str| json!({"action": "pick_winner", "comparisonId": cmp, "taskId": id, "sha": sha, "actor": "r"});
+    assert!(orch.dispatch(pick(&first)).unwrap_err().contains("avançou"));
+    call(&orch, json!({"action": "deliver", "taskId": id}));
+    let second = wait_stage(&orch, &id, "in_review")["currentDelivery"]["headSha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    call(&orch, pick(&second));
+    // A new delivery after the choice invalidates it for the comparison.
+    commit("tres");
+    call(&orch, json!({"action": "deliver", "taskId": id}));
+    let third = wait_stage(&orch, &id, "in_review")["currentDelivery"]["headSha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let view = call(
+        &orch,
+        json!({"action": "get_comparison", "comparisonId": cmp}),
+    );
+    assert_eq!(view["status"], "winner_changed");
+    assert!(view["candidates"][0]["approvedSha"].is_null());
+    assert!(orch
+        .dispatch(json!({"action": "integrate", "taskId": id, "sha": second, "actor": "i"}))
+        .is_err());
+    // Same winner may be chosen again for the newly verified SHA.
+    call(&orch, pick(&third));
+    let view = call(
+        &orch,
+        json!({"action": "get_comparison", "comparisonId": cmp}),
+    );
+    assert_eq!(view["status"], "winner_chosen");
+    assert_eq!(view["winner"]["sha"], third.as_str());
+}

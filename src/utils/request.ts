@@ -57,6 +57,15 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'set_proxy_capture_health_logs': { url: '/api/proxy/monitor/health-logs/toggle', method: 'POST' },
   'test_model_connectivity': { url: '/api/proxy/test-model', method: 'POST' },
 
+  // Central (projetos, conversas, conexões)
+  'central_command': { url: '/api/central', method: 'POST' },
+
+  // Orchestration pilot (P0)
+  'orchestration_command': { url: '/api/orchestration', method: 'POST' },
+
+  // Gerador de UI (inspirado no open-lovable)
+  'ui_generator_generate': { url: '/api/ui-generator/generate', method: 'POST' },
+
   // Logs & Monitoring
   'get_proxy_logs_filtered': { url: '/api/logs', method: 'GET' },
   'get_proxy_logs_paginated': { url: '/api/logs', method: 'GET' },
@@ -76,6 +85,8 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'is_debug_console_enabled': { url: '/api/debug/enabled', method: 'GET' },
   'get_debug_console_logs': { url: '/api/debug/logs', method: 'GET' },
   'clear_debug_console_logs': { url: '/api/debug/logs/clear', method: 'POST' },
+
+  'native_agents_command': { url: '/api/native-agents', method: 'POST' },
 
   // CLI Sync
   'get_cli_sync_status': { url: '/api/proxy/cli/status', method: 'POST' },

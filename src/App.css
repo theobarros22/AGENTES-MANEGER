@@ -1,20 +1,24 @@
+/* Interface type: Geist + Geist Mono, bundled locally (OFL-1.1), so the desktop app works offline. */
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 /* Override dark background utilities so enabled switches remain distinct. */
 .dark input.toggle[type="checkbox"]:checked {
-  background-color: var(--app-toggle-active, #3b82f6);
-  border-color: var(--app-toggle-active, #3b82f6);
+  background-color: var(--app-toggle-active, #7b98e8);
+  border-color: var(--app-toggle-active, #7b98e8);
 }
 
 .dark input.toggle[type="checkbox"]:checked::before {
   background-color: #ffffff;
 }
 
-.dark input.toggle.toggle-success { --app-toggle-active: #16a34a; }
-.dark input.toggle.toggle-warning { --app-toggle-active: #d97706; }
-.dark input.toggle.toggle-error { --app-toggle-active: #dc2626; }
+.dark input.toggle.toggle-success { --app-toggle-active: #3fa676; }
+.dark input.toggle.toggle-warning { --app-toggle-active: #c98f2e; }
+.dark input.toggle.toggle-error { --app-toggle-active: #d9434a; }
 
 /* 禁止过度滚动和橡皮筋效果 */
 html,
@@ -43,23 +47,25 @@ html.mini-window #root {
 
 /* 主窗口浅色与暗色默认背景 */
 html:not(.mini-window) {
-  background-color: #FAFBFC;
+  background-color: #f6f6f5;
 }
 
 html.dark:not(.mini-window) {
-  background-color: #09090b;
+  background-color: #181a1b;
 }
 
 /* 全局样式（仅限制非 mini 窗口） */
 body:not(.mini-window) {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+  font-family: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
     'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
     sans-serif;
+  font-feature-settings: 'tnum' 1;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  background-color: #FAFBFC;
+  background-color: #f6f6f5;
+  color: #181a1b;
 }
 
 /* LobeHub UI flex center fallback for @lobehub/icons avatar components */
@@ -76,8 +82,8 @@ body:not(.mini-window) {
 /* Dark mode override for root and body strictly */
 html.dark:not(.mini-window),
 .dark body:not(.mini-window) {
-  background-color: #0b0c0e;
-  color: #f4f4f5;
+  background-color: #181a1b;
+  color: #e8e6e3;
 }
 
 #root {
@@ -200,13 +206,13 @@ a {
 .dark select,
 .dark select option,
 .dark select optgroup {
-  background-color: #1e293b;
-  color: #e2e8f0;
+  background-color: #26292b;
+  color: #e8e6e3;
 }
 
 .dark select option:checked {
-  background-color: #3b82f6;
-  color: white;
+  background-color: #3a3d3f;
+  color: #e8e6e3;
 }
 
 /* Arabic Fonts - Effra */
@@ -259,6 +265,63 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+/* ==================== Design system (docs/DESIGN.md) ====================
+ * Quiet chrome: one neutral ramp, one accent, hairlines instead of glows.
+ * Direction from the unslop skill by Damir Sokolovsky (@heydamir), CC BY 4.0,
+ * https://github.com/heydamir/unslop
+ */
+
+::selection {
+  background-color: rgba(91, 125, 219, 0.32);
+}
+
+/* One visible focus ring for keyboard users, inside the palette. */
+:focus-visible {
+  outline: 2px solid #5b7ddb;
+  outline-offset: 2px;
+}
+
+.dark :focus-visible {
+  outline-color: #7b98e8;
+}
+
+/* Figures line up in columns everywhere. */
+.font-mono,
+code,
+kbd {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Small keycap for shortcuts and short codes. */
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(24, 26, 27, 0.12);
+  font-family: 'Geist Mono Variable', ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1;
+  color: #605f5c;
+}
+
+.dark .keycap {
+  border-color: rgba(232, 230, 227, 0.12);
+  color: #a9a7a3;
+}
+
+/* Live status dot: the signature detail. Only for things that are actually live. */
+.live-dot {
+  position: relative;
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  flex: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

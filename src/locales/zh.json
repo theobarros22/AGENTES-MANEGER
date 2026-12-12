@@ -9,6 +9,16 @@
         "dont_show_again": "不再提示"
     },
     "common": {
+        "loading_page": "页面加载中...",
+        "custom_model_id_placeholder": "输入自定义模型 ID...",
+        "default": "默认",
+        "failed": "失败",
+        "processing": "处理中...",
+        "time": "时间",
+        "search": "搜索...",
+        "seconds": "秒",
+        "reset": "重置",
+        "more": "更多操作",
         "loading": "加载中...",
         "load_more": "加载更多",
         "add": "添加",
@@ -71,7 +81,7 @@
         "selected": "已选择",
         "claude_series": "Claude 系列",
         "maximize": "最大化",
-        "app_name": "Antigravity Tools",
+        "app_name": "AGENTES MANEGER",
         "copy_to_clipboard": "复制到剪贴板"
     },
     "nav": {
@@ -114,6 +124,7 @@
         "mini_view": "迷你悬浮窗"
     },
     "dashboard": {
+        "view_mode_weighted_title": "综合加权可用 (5H滚动与周配额木桶短板)",
         "hello": "你好",
         "hello_named": "你好，{{name}}",
         "refresh_quota": "刷新配额",
@@ -244,6 +255,7 @@
         "account_pool": "账号池"
     },
     "accounts": {
+        "warmup_all_triggered": "全量预热任务已触发",
         "action_switch": "切换",
         "action_refresh": "刷新",
         "action_enable": "启用",
@@ -478,6 +490,7 @@
         "reset_in": "重置: {{time}}",
         "supported_official_models": "支持官方模型 ({{count}}个):",
         "details": {
+            "quota_groups": "配额分组窗口",
             "title": "配额详情",
             "model_quota": "具体模型配额",
             "protected_models": "受保护模型",
@@ -495,6 +508,7 @@
             "enterprise": "企业 / GCP (Vertex AI)"
         },
         "add": {
+            "batch_progress": "正在高速导入账号...",
             "title": "添加新账号",
             "tabs": {
                 "oauth": "OAuth 授权",
@@ -559,6 +573,8 @@
             }
         },
         "table": {
+            "hide_claude_gpt_quota": "隐藏 Claude & GPT 配额",
+            "show_claude_gpt_quota": "显示 Claude & GPT 配额",
             "email": "邮箱",
             "quota": "模型配额",
             "weekly_quota": "周配额",
@@ -581,6 +597,10 @@
         "drag_to_reorder": "拖拽排序",
         "drag_disabled_during_sort": "已激活列排序，拖拽排序已暂停",
         "empty": {
+            "clear_filters": "清除筛选",
+            "no_results_desc": "换个关键词试试，或清除筛选条件。",
+            "no_results_title": "没有符合当前筛选条件的账号",
+            "desc_cta": "添加第一个账号即可开始使用网关。",
             "title": "暂无账号",
             "desc": "点击上方\"添加账号\"按钮添加第一个账号"
         },
@@ -693,6 +713,7 @@
         "select_account": "选择 {{email}}"
     },
     "settings": {
+        "web_mode_limitation": "(Web 模式不支持)",
         "save": "保存设置",
         "tabs": {
             "general": "通用",
@@ -775,6 +796,8 @@
             "wsl_custom_home_desc": "留空则自动探测运行中的 WSL 分发版。如需指定特定用户，请输入 UNC 路径，例如：\\\\wsl.localhost\\Ubuntu\\home\\username"
         },
         "warmup": {
+            "monitored_models_desc": "勾选需要预热的模型。在周配额到达重置时间后将自动唤醒 1 次启动新周期。",
+            "monitored_models_label": "预热模型范围",
             "title": "7天周配额智能预热",
             "desc": "在各账号的 7 天周配额到达重置时间后自动唤醒 1 次，启动当周计时器，零多余消耗。",
             "notice": "说明：使用预热功能将通过反向代理发起一次小额 Token 的请求以激活会话与周期。"
@@ -798,6 +821,7 @@
             "title": "代理设置"
         },
         "proxy_pool": {
+            "search_account_email": "搜索账号邮箱...",
             "sponsor": {
                 "badge": "推荐代理合作伙伴",
                 "title_pre": "Antigravity 账号专用",
@@ -966,6 +990,7 @@
             "required": "必选"
         },
         "about": {
+            "channel_stable_desc": "稳定版本，推荐日常生产使用",
             "title": "关于",
             "version": "应用版本",
             "tech_stack": "技术栈",
@@ -1290,6 +1315,11 @@
                 "clear_records": "清除所有限流记录"
             },
             "experimental": {
+                "request_type_mode_desc": "CLI 1.5.17+ 对 custom-agent 请求按 4× 配额计费；切换 standard/none 可按 1× 计费。联网请求不受影响。",
+                "request_type_none": "none (1× 配额计费)",
+                "request_type_standard": "standard (1× 配额计费)",
+                "request_type_agent": "agent (默认，4× 配额计费)",
+                "request_type_mode_label": "非联网请求 requestType",
                 "title": "实验性设置 (Experimental)",
                 "title_tooltip": "探索性功能，可能在未来版本中调整或移除。",
                 "enable_usage_scaling": "启用用量缩放",
@@ -1369,6 +1399,7 @@
                 }
             },
             "thinking_budget": {
+                "clear_signature_btn": "清空签名缓存",
                 "title": "思考链预算控制 (Thinking Budget)",
                 "description": "跨协议归一化思考参数，统一调控 Gemini 与 Claude 模型的深度思考 Token 预算及自适应行为。",
                 "control_source_label": "控制权归属 (Top-Level Authority)",
@@ -1826,6 +1857,11 @@
             "wildcard_only_gemini_3x": "仅允许内置通配符 gemini-3.x-flash（x 必须大于 8），其他请填写具体模型 ID"
         },
         "model_bindings": {
+            "n_accounts": "{{count}} 个账号",
+            "and_n_accounts": "等 {{count}} 个账号",
+            "badge_priority": "Priority 优先",
+            "badge_exclusive": "Exclusive 专属",
+            "presets": "快捷预设:",
             "title": "全局模型-账号定向绑定",
             "subtitle": "针对特定模型或通配符规则，将请求锁定或优先分配给指定账号集合。",
             "add_rule": "添加定向绑定",
@@ -1862,6 +1898,12 @@
             "copy_base": "复制 Base"
         },
         "supported_models": {
+            "toggle_tiers": "点击展开/折叠各个档位",
+            "expand_tiers": "展开 {{count}} 个档位",
+            "collapse_tiers": "折叠档位",
+            "series_other": "OpenAI / 其他",
+            "series_all": "全部",
+            "series_label": "系列:",
             "title": "支持模型与集成 (Supported Models & Integration)",
             "model_name": "模型名称",
             "model_id": "模型 ID",
@@ -1912,6 +1954,7 @@
                 "copy_success": "配置内容已复制"
             },
             "toast": {
+                "config_missing": "请先生成 API Key 并启动服务",
                 "sync_success": "同步成功！{{name}} 已准备就绪。",
                 "sync_error": "同步失败：{{error}}",
                 "sync_success_with_model": "同步成功！{{name}} 已同步模型: {{model}}"
@@ -2133,6 +2176,22 @@
                 "patch_feature_title": "8k 深度归档微创等长补丁",
                 "patch_feature_desc": "保留最新 8k 活跃消息上下文，超出历史 100% 浓缩归档，压缩率突破 60%+。系统将自动创建 .bak 安全备份，支持随时一键还原。"
             }
+        },
+        "droid_sync": {
+            "btn_confirm_sync": "写入配置",
+            "no_models": "请在上方选择要添加的模型",
+            "select_models": "选择要添加的模型",
+            "modal_title": "添加模型到 Droid",
+            "toast": {
+                "sync_error": "同步失败: {{error}}",
+                "sync_success_count": "已添加 {{count}} 个模型到 Droid",
+                "no_models_selected": "请至少选择一个模型"
+            }
+        },
+        "opencode_sync": {
+            "toast": {
+                "sync_success": "OpenCode 同步成功"
+            }
         }
     },
     "monitor": {
@@ -2206,6 +2265,67 @@
             "no_quota_accounts": "全池配额耗尽"
         },
         "details": {
+            "thinking_signature_label": "思考签名",
+            "tool_result_label": "工具执行结果",
+            "call_tool_label": "调用工具",
+            "thinking_process_title": "思考推理过程 (Thinking Process)",
+            "copy_turn_message": "复制本轮消息",
+            "total_messages_count": "共 {{count}} 轮消息",
+            "conversation_messages_title": "对话历史与消息轮次 (Conversation Messages)",
+            "available_functions_count": "{{count}} 个可用函数",
+            "tool_declarations_title": "工具函数声明 (Tool Declarations)",
+            "copy_system_prompt": "复制系统提示词",
+            "chars_count": "{{count}} 字符",
+            "system_instruction_title": "系统提示词 (System Instruction)",
+            "max_tokens": "最大输出 (Max Tokens)",
+            "thinking_budget": "思考预算 (Thinking Budget)",
+            "model_name": "模型名称 (Model)",
+            "model_config_title": "模型环境与生成配置 (Model & Config)",
+            "messages_count": "{{count}} 轮消息",
+            "tools_count": "{{count}} 个工具",
+            "search_structured_placeholder": "在对话、系统词与工具中搜索...",
+            "structured_not_detected": "未检测到结构化大模型指令（点击右上角查看完整代码）",
+            "full_desc": "显示原始完整未修剪报文",
+            "no_timing_data": "暂无阶段耗时诊断数据",
+            "search_response_headers": "搜索响应头...",
+            "response_headers_title": "服务响应头 (Response Headers)",
+            "no_upstream_headers": "无转出请求头",
+            "search_forwarded_headers": "搜索转出请求头...",
+            "upstream_headers_title": "网关转出请求头 (Forwarded Headers)",
+            "no_params": "URL 中无 Query 参数",
+            "search_params": "搜索 URL 参数...",
+            "url_params_title": "URL Query 查询参数",
+            "no_headers": "无响应头数据",
+            "search_headers": "搜索请求头...",
+            "request_headers_title": "客户端请求头 (Client Request Headers)",
+            "format_raw": "原始代码",
+            "format_raw_title": "原始 JSON 代码高亮视图",
+            "format_structured": "结构化拆分",
+            "format_structured_title": "结构化分块展示（系统提示词、多轮对话、工具调用与参数）",
+            "timing_full_chain": "全链路耗时细分诊断与多端点重试链路",
+            "response_headers": "响应头 (Headers)",
+            "response_body": "响应正文 (Body)",
+            "forwarded_headers": "转出请求头 (Headers)",
+            "forwarded_body": "转出正文 (Forwarded Body)",
+            "url_params": "URL 参数 (Params)",
+            "request_headers": "请求头 (Headers)",
+            "body_content": "正文内容 (Body)",
+            "timing_tab": "耗时诊断 (Timing)",
+            "response_tab": "响应报文 (Response)",
+            "no_forwarded_short": "未转出",
+            "forwarded_tooltip": "已转出发往上游",
+            "forwarded_tab": "转出报文 (Forwarded)",
+            "request_tab": "请求报文 (Request)",
+            "copy_value": "复制此项值",
+            "unmask_sensitive": "查看完整明文",
+            "mask_sensitive": "遮罩隐藏明文",
+            "sensitive": "敏感",
+            "view_raw": "原始",
+            "view_raw_title": "原始 JSON / 纯文本",
+            "view_table": "表格",
+            "view_table_title": "表格视图 (Key-Value)",
+            "filter_headers": "搜索 Header 键或值...",
+            "filter_params": "搜索参数名称或值...",
             "title": "请求详情",
             "request_payload": "请求报文 (Request)",
             "upstream_request_payload": "转出报文 (Forwarded)",
@@ -2309,6 +2429,7 @@
             "clear_msg": "确定要清除所有监控记录吗？此操作无法撤销。"
         },
         "settings": {
+            "save_all_title": "保存全部日志与思考块配置",
             "toggle_button": "日志存储与维护设置",
             "button_text": "日志设置",
             "title": "日志存储周期与维护设置",
@@ -2325,6 +2446,8 @@
         }
     },
     "update_notification": {
+        "btn_download_manually": "手动下载",
+        "not_appimage": "检测到您当前运行的不是 AppImage 格式，自动更新仅支持 AppImage。请点击下方按钮手动下载更新。",
         "title": "发现新版本",
         "message": "新版本已准备就绪，包含诸多优化与改进。当前版本: v{{current}}",
         "ready": "更新准备就绪",
@@ -2353,6 +2476,11 @@
         "config_hint": "或执行 grep -E '\"api_key\"|\"admin_password\"' ~/.antigravity_tools/gui_config.json 查看。"
     },
     "token_stats": {
+        "idle_quota": "空闲配额",
+        "cache_hit_pct": "{{pct}}% 命中",
+        "output_pct_short": "{{pct}}% 出",
+        "input_pct_short": "{{pct}}% 入",
+        "model_share": "模型消耗占比",
         "title": "Token 消费统计",
         "minute": "分钟",
         "minute_1h": "1小时 (1m)",
@@ -2815,5 +2943,13 @@
         "session_unbind_title": "会话解绑与缓存清除提示：",
         "session_unbind_desc": "启动将自动解绑当前会话并清除缓存映射，以便旧对话直接切换至待蹬账号。因新账号首次接管需重新建立上游缓存，若不希望初始请求消耗过多待蹬配额，建议先在客户端执行上下文压缩（如 /compact）后再启动。",
         "exit_button": "手动退出并恢复"
+    },
+    "error_page": {
+        "details": "技术详情",
+        "home": "返回仪表盘",
+        "reload": "重新加载",
+        "desc": "您的数据是安全的。请重新加载页面或返回仪表盘；如果问题反复出现，反馈时请附上下方的详细信息。",
+        "chunk_desc": "应用的部分内容加载失败，通常发生在更新之后，重新加载即可恢复。",
+        "title": "页面出错了"
     }
 }

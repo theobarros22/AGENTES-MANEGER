@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { TrendingUp, ArrowRightLeft, Zap, Laptop, Code2, Terminal, Blocks, Tag } from 'lucide-react';
+import { ArrowRightLeft, Laptop, Code2, Terminal, Blocks, Tag } from 'lucide-react';
 import { Account, ActiveClientsStatus, getAccountTier } from '../../types/account';
 import { isAccountAbnormal } from '../../utils/accountStatus';
 import { extractGroupQuotaPercentage, findQuotaModel } from '../../config/modelConfig';
@@ -79,25 +79,25 @@ function BestAccounts({
             key: 'classic' as TargetIdeType,
             label: t('accounts.client_classic', '经典款'),
             icon: Laptop,
-            activeBg: 'bg-blue-600 text-white shadow-xs',
+            activeBg: 'bg-white text-night-950 shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:bg-night-800 dark:text-night-50 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
         },
         {
             key: 'ide' as TargetIdeType,
             label: t('accounts.client_ide', 'IDE'),
             icon: Code2,
-            activeBg: 'bg-sky-600 text-white shadow-xs',
+            activeBg: 'bg-white text-night-950 shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:bg-night-800 dark:text-night-50 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
         },
         {
             key: 'agy' as TargetIdeType,
             label: t('accounts.client_cli', 'CLI'),
             icon: Terminal,
-            activeBg: 'bg-emerald-600 text-white shadow-xs',
+            activeBg: 'bg-white text-night-950 shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:bg-night-800 dark:text-night-50 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
         },
         {
             key: 'acp' as TargetIdeType,
             label: t('accounts.client_acp', 'Plugin'),
             icon: Blocks,
-            activeBg: 'bg-violet-600 text-white shadow-xs',
+            activeBg: 'bg-white text-night-950 shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:bg-night-800 dark:text-night-50 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
         },
     ];
 
@@ -222,16 +222,16 @@ function BestAccounts({
     };
 
     return (
-        <div className="bg-white dark:bg-[#15161b] rounded-2xl p-5 shadow-sm dark:shadow-xl dark:shadow-black/40 border border-gray-100 dark:border-white/[0.10] h-full flex flex-col hover:shadow-md transition-shadow">
+        <div className="bg-white dark:bg-night-900 rounded-2xl p-5 border border-night-950/[0.08] dark:border-white/[0.08] h-full flex flex-col">
             {/* 标题栏与目标应用选择器 */}
             <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
-                <h2 className="text-base font-semibold text-gray-900 dark:text-base-content flex items-center gap-2">
-                    <TrendingUp className="w-4 h-4 text-blue-500 dark:text-blue-400" />
+                <h2 className="text-[15px] font-medium text-night-950 dark:text-night-50 flex items-center gap-2">
+                    
                     {t('dashboard.best_accounts', '最佳账号推荐')}
                 </h2>
 
                 {/* 目标客户端药丸选择器 */}
-                <div className="flex items-center bg-gray-100 dark:bg-base-200/90 p-1 rounded-xl border border-gray-200/70 dark:border-white/10 gap-1">
+                <div className="h-8 flex items-center gap-0.5 p-0.5 rounded-[10px] border border-night-950/[0.08] dark:border-white/[0.08] bg-night-100/60 dark:bg-night-950">
                     {clientTargets.map(target => {
                         const Icon = target.icon;
                         const isSelected = targetIde === target.key;
@@ -241,10 +241,10 @@ function BestAccounts({
                                 type="button"
                                 aria-pressed={isSelected}
                                 onClick={() => handleSelectTarget(target.key)}
-                                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                                className={`flex items-center gap-1 h-full px-2.5 rounded-lg text-xs transition-colors cursor-pointer ${
                                     isSelected
                                         ? target.activeBg
-                                        : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-200/60 dark:hover:bg-white/5'
+                                        : 'text-night-600 dark:text-night-400 hover:text-night-950 dark:hover:text-night-100'
                                 }`}
                             >
                                 <Icon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -258,16 +258,16 @@ function BestAccounts({
             <div className="space-y-2 flex-1">
                 {/* Gemini 最佳 */}
                 {bestGeminiRender && (
-                    <div className="flex items-center justify-between p-2.5 bg-green-50 dark:bg-emerald-500/[0.08] rounded-xl border border-green-100 dark:border-emerald-500/30">
+                    <div className="flex items-center justify-between p-3 bg-night-50 dark:bg-white/[0.02] rounded-xl border border-night-950/[0.06] dark:border-white/[0.06]">
                         <div className="flex-1 min-w-0">
-                            <div className="text-[11px] text-emerald-800 dark:text-emerald-300 font-semibold mb-0.5">{t('dashboard.for_gemini')}</div>
-                            <div className="font-medium text-sm text-gray-900 dark:text-zinc-100 truncate" title={bestGeminiRender.email}>
+                            <div className="text-[11px] text-night-500 mb-1">{t('dashboard.for_gemini')}</div>
+                            <div className="text-sm text-night-950 dark:text-night-100 truncate" title={bestGeminiRender.email}>
                                 {bestGeminiRender.email}
                             </div>
                             {renderAccountTags(bestGeminiRender.custom_label)}
                         </div>
                         <div className="ml-2 flex items-center gap-2">
-                            <div className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40 text-xs font-bold font-mono tabular-nums rounded-full shadow-xs">
+                            <div className="font-mono text-[13px] tabular-nums text-night-950 dark:text-night-50">
                                 {bestGeminiRender.geminiQuota}%
                             </div>
                             {onSwitch && (
@@ -287,16 +287,16 @@ function BestAccounts({
 
                 {/* Claude 最佳 */}
                 {bestClaudeRender && (
-                    <div className="flex items-center justify-between p-2.5 bg-cyan-50 dark:bg-cyan-500/[0.08] rounded-xl border border-cyan-100 dark:border-cyan-500/30">
+                    <div className="flex items-center justify-between p-3 bg-night-50 dark:bg-white/[0.02] rounded-xl border border-night-950/[0.06] dark:border-white/[0.06]">
                         <div className="flex-1 min-w-0">
-                            <div className="text-[11px] text-cyan-800 dark:text-cyan-300 font-semibold mb-0.5">{t('dashboard.for_claude')}</div>
-                            <div className="font-medium text-sm text-gray-900 dark:text-zinc-100 truncate" title={bestClaudeRender.email}>
+                            <div className="text-[11px] text-night-500 mb-1">{t('dashboard.for_claude')}</div>
+                            <div className="text-sm text-night-950 dark:text-night-100 truncate" title={bestClaudeRender.email}>
                                 {bestClaudeRender.email}
                             </div>
                             {renderAccountTags(bestClaudeRender.custom_label)}
                         </div>
                         <div className="ml-2 flex items-center gap-2">
-                            <div className="px-2.5 py-0.5 bg-cyan-100 text-cyan-800 border border-cyan-200 dark:bg-cyan-500/20 dark:text-cyan-300 dark:border-cyan-500/40 text-xs font-bold font-mono tabular-nums rounded-full shadow-xs">
+                            <div className="font-mono text-[13px] tabular-nums text-night-950 dark:text-night-50">
                                 {bestClaudeRender.claudeQuota}%
                             </div>
                             {onSwitch && (
@@ -325,7 +325,7 @@ function BestAccounts({
                 <div className="mt-auto pt-3">
                     <button
                         type="button"
-                        className="w-full px-3 py-2 bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white text-xs font-semibold rounded-xl transition-all cursor-pointer shadow-md shadow-blue-900/30 dark:shadow-blue-950/50 flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+                        className="w-full h-9 px-3 bg-signal-600 hover:bg-signal-700 dark:bg-signal-400 dark:hover:bg-signal-300 text-white dark:text-night-950 text-[13px] font-medium rounded-lg active:scale-[0.98] transition-[background-color,transform] cursor-pointer flex items-center justify-center gap-2"
                         onClick={() => {
                             let targetId: string | undefined;
                             if (!bestGeminiRender) {
@@ -356,7 +356,7 @@ function BestAccounts({
                             }
                         }}
                     >
-                        <Zap className="w-3.5 h-3.5" />
+                        <ArrowRightLeft className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
                         <span>{t('dashboard.switch_best_to_target', { target: currentTargetName })}</span>
                     </button>
                 </div>

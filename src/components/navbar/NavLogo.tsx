@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import LogoIcon from '../../../src-tauri/icons/icon.png';
+import LogoIcon from '../../assets/logo-64.png';
 
 export function NavLogo() {
     const { t } = useTranslation();
@@ -9,7 +9,7 @@ export function NavLogo() {
         <Link
             to="/"
             draggable="false"
-            aria-label={t('common.app_name', 'Antigravity Tools')}
+            aria-label={t('common.app_name', 'AGENTES MANEGER')}
             className="flex w-full min-w-0 items-center gap-2 text-xl font-semibold text-gray-900 dark:text-base-content rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
             <div className="relative flex items-center justify-center">
@@ -23,7 +23,7 @@ export function NavLogo() {
             </div>
 
             {/* 父容器宽度 < 200px 隐藏 */}
-            <span className="hidden @[200px]/logo:inline text-nowrap">{t('common.app_name', 'Antigravity Tools')}</span>
+            <span className="hidden @[200px]/logo:inline text-nowrap">{t('common.app_name', 'AGENTES MANEGER')}</span>
         </Link>
     );
 }

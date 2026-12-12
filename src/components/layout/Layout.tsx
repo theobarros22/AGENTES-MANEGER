@@ -9,11 +9,22 @@ import { usePedalModeStore } from '../../stores/usePedalModeStore';
 import { PedalNoticeModal } from '../pedal/PedalNoticeModal';
 import { PedalBanner } from '../pedal/PedalBanner';
 import MiniView from './MiniView';
-import { useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { isTauri } from '../../utils/env';
 import { ensureFullViewState } from '../../utils/windowManager';
 import { getAccountTier } from '../../types/account';
 import { getGroupQuotaSummaries } from '../../utils/quotaDisplay';
+
+function PageLoading() {
+    const { t } = useTranslation();
+    return (
+        <div role="status" aria-live="polite" className="flex-1 flex items-center justify-center">
+            <span className="loading loading-spinner loading-md text-gray-400" aria-hidden="true" />
+            <span className="sr-only">{t('common.loading_page', 'Loading page...')}</span>
+        </div>
+    );
+}
 
 function Layout() {
     const { isMiniView } = useViewStore();
@@ -82,7 +93,7 @@ function Layout() {
     }
 
     return (
-        <div className="h-screen flex flex-col bg-[#FAFBFC] dark:bg-base-300">
+        <div className="h-screen flex flex-col bg-night-50 dark:bg-night-950">
             {/* 全局窗口拖拽区域 - 使用 JS 手动触发拖拽，解决 HTML 属性失效问题 */}
             <div
                 className="fixed top-0 left-0 right-0 h-9"
@@ -104,7 +115,9 @@ function Layout() {
             <Navbar />
             <PedalBanner />
             <main className="flex-1 overflow-hidden flex flex-col relative">
-                <Outlet />
+                <Suspense fallback={<PageLoading />}>
+                    <Outlet />
+                </Suspense>
             </main>
         </div>
     );

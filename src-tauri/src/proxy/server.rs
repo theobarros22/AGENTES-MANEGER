@@ -852,6 +852,8 @@ impl AxumServer {
             .route("/stats/accounts", get(admin_get_token_stats_by_account))
             .route("/stats/models", get(admin_get_token_stats_by_model))
             .route("/config", get(admin_get_config).post(admin_save_config))
+            .route("/native-agents", post(admin_native_agents))
+            .route("/orchestration", post(admin_orchestration))
             .route("/proxy/cli/status", post(admin_get_cli_sync_status))
             .route("/proxy/cli/sync", post(admin_execute_cli_sync))
             .route("/proxy/cli/restore", post(admin_execute_cli_restore))
@@ -970,6 +972,8 @@ impl AxumServer {
             .route("/system/open-folder", post(admin_open_folder))
             .route("/proxy/stats", get(admin_get_proxy_stats))
             .route("/proxy/test-model", post(admin_test_model))
+            .route("/central", post(admin_central))
+            .route("/ui-generator/generate", post(admin_ui_generator_generate))
             .route("/logs", get(admin_get_proxy_logs_filtered))
             .route("/logs/count", get(admin_get_proxy_logs_count_filtered))
             .route("/logs/disk-size", get(admin_get_proxy_db_disk_size))
@@ -7434,4 +7438,63 @@ mod stats_query_deserialization_tests {
             (Some("daily".to_string()), Some(1_700_000_300))
         );
     }
+}
+
+/// Central (projetos, conversas, conexões): mesmo contrato do comando Tauri `central_command`.
+async fn admin_central(
+    State(state): State<AppState>,
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorResponse>)> {
+    let api_key = state.security.read().await.api_key.clone();
+    let gateway = crate::modules::central::Gateway {
+        port: Some(state.port),
+        api_key,
+    };
+    crate::modules::central::execute(payload, gateway)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error })))
+}
+
+async fn admin_native_agents(
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let payload = payload.get("payload").cloned().unwrap_or(payload);
+    crate::modules::native_agents::execute(payload)
+        .await
+        .map(Json)
+        .map_err(|error| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": error})),
+            )
+        })
+}
+
+/// P0 orchestration pilot: same action-based contract as the Tauri `orchestration_command`.
+async fn admin_orchestration(
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let payload = payload.get("payload").cloned().unwrap_or(payload);
+    crate::modules::orchestration::execute(payload)
+        .await
+        .map(Json)
+        .map_err(|error| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": error })),
+            )
+        })
+}
+
+/// Gerador de UI (inspirado no open-lovable): mesmo contrato do comando Tauri `ui_generator_generate`.
+async fn admin_ui_generator_generate(
+    State(state): State<AppState>,
+    Json(payload): Json<crate::modules::ui_generator::UiGenerateRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let api_key = state.security.read().await.api_key.clone();
+    crate::modules::ui_generator::generate(state.port, &api_key, payload)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error })))
 }
