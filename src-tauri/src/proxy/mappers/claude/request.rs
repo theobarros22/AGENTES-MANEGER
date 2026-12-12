@@ -1094,7 +1094,9 @@ fn build_contents(
                         if is_placeholder || thinking.trim().is_empty() {
                             tracing::debug!(
                                 "[Claude-Request] Placeholder thinking block dropped (text={:?}).",
-                                &thinking[..thinking.len().min(20)],
+                                crate::proxy::mappers::common_utils::safe_truncate_str(
+                                    thinking, 20
+                                ),
                             );
                             continue;
                         }

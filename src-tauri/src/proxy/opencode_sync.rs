@@ -2046,6 +2046,12 @@ mod tests {
     use super::*;
     use crate::proxy::common::variant_mapping::resolve_real_model;
 
+    /// 清空全局“当前可用模型”快照：其它测试加载 TokenManager 时会写入该快照，
+    /// 残留后会把目录模型过滤掉，导致本模块测试在全量运行时随机失败。
+    fn reset_available_models() {
+        crate::proxy::cli_sync::update_available_model_ids(Vec::<String>::new());
+    }
+
     /// Helper: build a ModelInput with just an id (no display name).
     fn minput(id: &str) -> ModelInput {
         ModelInput {
@@ -2089,6 +2095,7 @@ mod tests {
 
     #[test]
     fn merge_catalog_models_normalizes_aliases_to_canonical() {
+        reset_available_models();
         let mut provider = serde_json::json!({ "models": {} });
         let inputs = [minput("gemini-3.1-pro-high"), minput("gemini-3.1-pro-low")];
 
@@ -2103,6 +2110,7 @@ mod tests {
 
     #[test]
     fn merge_catalog_models_keeps_one_pro_and_one_flash_for_legacy_inputs() {
+        reset_available_models();
         let mut provider = serde_json::json!({ "models": {} });
         let inputs = [
             minput("gemini-3.1-pro-high"),
@@ -2120,6 +2128,7 @@ mod tests {
 
     #[test]
     fn apply_sync_migrates_old_alias_keys_to_canonical() {
+        reset_available_models();
         let config = serde_json::json!({
             "provider": {
                 ANTIGRAVITY_PROVIDER_ID: {
@@ -2153,6 +2162,7 @@ mod tests {
 
     #[test]
     fn apply_sync_keeps_non_conflicting_user_fields() {
+        reset_available_models();
         let config = serde_json::json!({
             "provider": {
                 ANTIGRAVITY_PROVIDER_ID: {
@@ -2181,6 +2191,7 @@ mod tests {
 
     #[test]
     fn apply_sync_warns_on_conflicts_and_canonical_wins() {
+        reset_available_models();
         use std::sync::{Arc, Mutex};
         use tracing::{Event, Level, Subscriber};
         use tracing_subscriber::{
@@ -2517,6 +2528,7 @@ mod tests {
 
     #[test]
     fn test_sync_preserves_existing_providers() {
+        reset_available_models();
         // Config with existing google and anthropic providers
         let config = serde_json::json!({
             "provider": {
@@ -2567,6 +2579,7 @@ mod tests {
 
     #[test]
     fn test_sync_creates_antigravity_provider() {
+        reset_available_models();
         let config = serde_json::json!({});
 
         let result = apply_sync_to_config(config, "http://localhost:3000", "test-api-key", None);
@@ -2587,6 +2600,7 @@ mod tests {
 
     #[test]
     fn test_sync_creates_models() {
+        reset_available_models();
         let config = serde_json::json!({});
 
         let result = apply_sync_to_config(config, "http://localhost:3000", "test-api-key", None);
@@ -2618,6 +2632,7 @@ mod tests {
 
     #[test]
     fn test_sync_with_filtered_models() {
+        reset_available_models();
         let config = serde_json::json!({});
         let models_to_sync = [minput("claude-sonnet-4-6"), minput("gemini-3.1-pro")];
 
@@ -3388,6 +3403,7 @@ mod tests {
     /// entry is valid per the OpenCode schema.
     #[test]
     fn test_sync_creates_fallback_model_for_unknown_id() {
+        reset_available_models();
         let config = serde_json::json!({});
         // "some-new-model" is deliberately not in build_model_catalog()
         let models_to_sync = [minput("some-new-model")];
@@ -3423,6 +3439,7 @@ mod tests {
     /// Mixing known catalog ids with unknown ids should write all of them.
     #[test]
     fn test_sync_filtered_models_with_known_and_unknown_ids() {
+        reset_available_models();
         let config = serde_json::json!({});
         let models_to_sync = [
             minput("claude-sonnet-4-6"),
@@ -3461,6 +3478,7 @@ mod tests {
     /// Fallback entries should not clobber a model object the user already defined.
     #[test]
     fn test_sync_fallback_preserves_user_defined_model() {
+        reset_available_models();
         let config = serde_json::json!({
             "provider": {
                 "antigravity-manager": {
@@ -3700,6 +3718,7 @@ mod tests {
     /// where "Gemini 3.5 Flash (High)" became a stripped "Gemini 3 5 Flash Low".
     #[test]
     fn test_sync_uses_frontend_display_name_for_unknown_model() {
+        reset_available_models();
         let config = serde_json::json!({});
         let models_to_sync = [
             minput_named("custom-unknown-flash", "Custom Unknown Flash (High)"),

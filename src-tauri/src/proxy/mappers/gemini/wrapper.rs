@@ -207,7 +207,7 @@ pub fn wrap_request_v2(
                         if is_placeholder || text.trim().is_empty() {
                             tracing::debug!(
                                 "[Gemini-Wrap] Placeholder thinking part dropped (text={:?}).",
-                                &text[..text.len().min(20)],
+                                crate::proxy::mappers::common_utils::safe_truncate_str(text, 20),
                             );
                             continue;
                         }

@@ -2580,8 +2580,6 @@ pub async fn handle_chat_completions(
 
     // 1. 获取 UpstreamClient (Clone handle)
     let upstream = state.upstream.clone();
-    let text_scheduler = state.text_scheduler.clone();
-    let mut text_permit: Option<crate::proxy::text_scheduler::TextPermit> = None;
     let image_scheduler = state.image_scheduler.clone();
     let text_scheduler = state.text_scheduler.clone();
     let request_timeout = state.request_timeout;
@@ -6689,11 +6687,8 @@ pub async fn handle_images_generations_internal(
     // 4. 并发发送请求
     // 注意：不再在外部获取 Token，而是移入 Task 内部并在重试时获取
     let upstream = state.upstream.clone();
-    let text_scheduler = state.text_scheduler.clone();
-    let mut text_permit: Option<crate::proxy::text_scheduler::TextPermit> = None;
     let token_manager = state.token_manager.clone();
     let image_scheduler = state.image_scheduler.clone();
-    let text_scheduler = state.text_scheduler.clone();
     let request_timeout = state.request_timeout;
     let max_pool_size = token_manager.len();
     // [FIX #3485] 自适应多账号池与单账号退避最大重试次数 (单账号3次，多账号整池两轮)
@@ -6725,7 +6720,6 @@ pub async fn handle_images_generations_internal(
 
         tasks.spawn(async move {
             let mut image_permit = None;
-    let mut text_permit: Option<crate::proxy::text_scheduler::TextPermit> = None;
             let mut last_error = String::new();
             let mut force_rotate = false;
             let mut retry_state = RequestRetryState::default();
@@ -7354,11 +7348,8 @@ pub async fn handle_images_edits(
     // 4. 并发发送请求
     // 注意：不再在外部获取 Token，而是移入 Task 内部
     let upstream = state.upstream.clone();
-    let text_scheduler = state.text_scheduler.clone();
-    let mut text_permit: Option<crate::proxy::text_scheduler::TextPermit> = None;
     let token_manager = state.token_manager.clone();
     let image_scheduler = state.image_scheduler.clone();
-    let text_scheduler = state.text_scheduler.clone();
     let request_timeout = state.request_timeout;
     let max_pool_size = token_manager.len();
     // [FIX #3485] 自适应多账号池与单账号退避最大重试次数 (单账号3次，多账号整池两轮)
@@ -7381,7 +7372,6 @@ pub async fn handle_images_edits(
 
         tasks.spawn(async move {
             let mut image_permit = None;
-    let mut text_permit: Option<crate::proxy::text_scheduler::TextPermit> = None;
             let mut last_error = String::new();
             let mut force_rotate = false;
             let mut retry_state = RequestRetryState::default();

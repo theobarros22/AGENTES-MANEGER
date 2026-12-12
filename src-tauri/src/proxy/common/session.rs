@@ -83,8 +83,8 @@ pub fn bump_session(account_id: &str, fingerprint: &str) -> u64 {
         tracing::warn!(
             "[Session] Bumped sessionId generation to {} for account {} fingerprint {}",
             counter,
-            &account_id[..account_id.len().min(8)],
-            &fingerprint[..fingerprint.len().min(16)]
+            crate::proxy::mappers::common_utils::safe_truncate_str(account_id, 8),
+            crate::proxy::mappers::common_utils::safe_truncate_str(fingerprint, 16)
         );
         counter
     } else {
