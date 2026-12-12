@@ -36,6 +36,7 @@ const UserToken = lazy(() => import('./pages/UserToken'));
 const ApiKeyFun = lazy(() => import('./pages/ApiKeyFun').then((m) => ({ default: m.ApiKeyFun })));
 const Security = lazy(() => import('./pages/Security'));
 const Settings = lazy(() => import('./pages/Settings'));
+const Central = lazy(() => import('./pages/Central'));
 
 // 官方 Hub 更新提示每进程只飘一次（避免 React StrictMode 双挂载重复弹）
 let hubUpdateNoticeShown = false;
@@ -54,6 +55,11 @@ const router = createBrowserRouter([
       {
         path: 'index.html',
         element: <Navigate to="/" replace />,
+      },
+      {
+        path: 'central',
+        element: <Central />,
+        errorElement: <RouteErrorPage />,
       },
       {
         path: 'accounts',
