@@ -99,3 +99,57 @@ fn conversation_roundtrip_and_path_guard() {
     assert!(store::list_conversations(&dir).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn discovers_repositories_in_usual_folders() {
+    use super::projects::discover_in;
+    let home = std::env::temp_dir().join(format!("central-home-{}", uuid::Uuid::new_v4()));
+    for repo in [
+        "projetos/loja",
+        "source/repos/api",
+        "Documents/notas",
+        ".codex/worktrees/abc/app",
+    ] {
+        std::fs::create_dir_all(home.join(repo).join(".git")).unwrap();
+    }
+    std::fs::create_dir_all(home.join("projetos/node_modules/lib/.git")).unwrap();
+    let names: Vec<String> = discover_in(&home).into_iter().map(|h| h.name).collect();
+    assert_eq!(names, vec!["api", "app", "loja", "notas"]);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn scan_respects_depth_and_ignored_folders_and_lists_dirs() {
+    use super::projects::{list_dir, scan_depth};
+    let root = std::env::temp_dir().join(format!("central-scan-{}", uuid::Uuid::new_v4()));
+    for repo in [
+        "a/b/c/fundo",
+        "raso",
+        "Program Files/x/app",
+        "a/.oculto/repo",
+    ] {
+        std::fs::create_dir_all(root.join(repo).join(".git")).unwrap();
+    }
+    let r = root.to_string_lossy().to_string();
+    let names = |d| {
+        scan_depth(&r, d)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(2), vec!["raso"]);
+    assert_eq!(names(4), vec!["fundo", "raso"]);
+    let (_, parent, entries) = list_dir(&r).unwrap();
+    assert!(parent.is_some());
+    let listed: Vec<(String, bool)> = entries.into_iter().map(|e| (e.name, e.is_git)).collect();
+    assert_eq!(
+        listed,
+        vec![
+            ("a".into(), false),
+            ("Program Files".into(), false),
+            ("raso".into(), true)
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

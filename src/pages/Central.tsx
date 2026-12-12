@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, ArrowUp, Bot, FolderGit2, Github, Home, Link2, MessageSquare, Network, Plus, Smartphone, Users, Wand2, Workflow } from 'lucide-react';
+import { Activity, ArrowUp, Bot, FolderGit2, Github, Home, Link2, MessageSquare, Network, Plus, Search, Smartphone, Users, Wand2, Workflow } from 'lucide-react';
 import { useProxyModels } from '../hooks/useProxyModels';
 import ChatPanel from './central/ChatPanel';
 import ProjectsPanel from './central/ProjectsPanel';
 import ConnectionsPanel from './central/ConnectionsPanel';
 import NotificationsPanel from './central/NotificationsPanel';
 import AgentPanel from './central/AgentPanel';
+import ProjectPage from './central/ProjectPage';
+import { useOrchestration } from './central/orq';
 import { central, Conversation, errorText, formatTokens, Overview, timeAgo } from './central/api';
 import { CENTRAL_TOOLS, CentralTool, isToolAvailable } from './central/modules';
 
-type View = 'home' | 'chat' | 'agent' | 'projects' | 'connections' | 'notify';
+type View = 'home' | 'chat' | 'agent' | 'projects' | 'project' | 'connections' | 'notify';
 
 const TOOL_ICONS: Record<CentralTool['icon'], typeof Bot> = {
     bot: Bot, workflow: Workflow, wand: Wand2, users: Users, network: Network, activity: Activity,
@@ -52,11 +54,14 @@ export default function Central() {
 
     const view = (params.get('v') as View) || 'home';
     const conversationId = params.get('c');
+    const openProjectId = params.get('p');
+    const orq = useOrchestration();
     const setView = (v: View, c?: string | null) => {
         const next: Record<string, string> = { v };
-        if (c) next.c = c;
+        if (c) next[v === 'project' ? 'p' : 'c'] = c;
         setParams(next);
     };
+    const openProject = overview.projects.find(p => p.id === openProjectId);
 
     const modelList = useMemo(() => models.map(m => ({ id: m.id, name: m.name })), [models]);
     const defaultModel = useMemo(() => pickDefaultModel(modelList.map(m => m.id)), [modelList]);
@@ -77,7 +82,7 @@ export default function Central() {
         if (homeMode === 'agent') {
             setAgentDraft({ text: text.trim(), projectId });
             setHomeText('');
-            setView('agent');
+            setView(projectId ? 'project' : 'agent', projectId);
             return;
         }
         setDraft({ text: text.trim(), projectId, model: defaultModel });
@@ -93,7 +98,7 @@ export default function Central() {
 
     const nav = [
         { id: 'home' as View, label: t('central.nav.home', 'Início'), icon: Home },
-        { id: 'projects' as View, label: t('central.nav.projects', 'Projetos de código'), hint: t('central.nav.projects_hint', 'Pastas e repositórios'), icon: FolderGit2 },
+        { id: 'projects' as View, label: t('central.nav.all_projects', 'Todos os projetos'), hint: t('central.nav.projects_hint', 'Pastas e repositórios'), icon: FolderGit2 },
         { id: 'agent' as View, label: t('central.nav.agent', 'Agentes trabalhando'), hint: t('central.nav.agent_hint', 'Pedidos que mudam o código'), icon: Bot },
         { id: 'chat' as View, label: t('central.nav.chat', 'Conversas'), hint: t('central.nav.chat_hint', 'Pedidos aos modelos'), icon: MessageSquare },
         { id: 'connections' as View, label: t('central.nav.connections', 'Conexões'), hint: t('central.nav.connections_hint', 'GitHub e serviços'), icon: Link2 },
@@ -108,7 +113,7 @@ export default function Central() {
                         <button
                             key={n.id}
                             onClick={() => setView(n.id)}
-                            className={`w-full flex items-start gap-3 rounded-lg px-3 py-2 text-left ${view === n.id ? 'bg-blue-50 dark:bg-base-200 text-blue-600 dark:text-white' : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-base-200'}`}
+                            className={`w-full flex items-start gap-3 rounded-lg px-3 py-2 text-left ${view === n.id || (view === 'project' && n.id === 'projects') ? 'bg-blue-50 dark:bg-base-200 text-blue-600 dark:text-white' : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-base-200'}`}
                         >
                             <n.icon size={16} className="mt-0.5 shrink-0" />
                             <span className="min-w-0">
@@ -119,6 +124,13 @@ export default function Central() {
                     ))}
                 </nav>
 
+                <button
+                    onClick={() => window.dispatchEvent(new Event('open-command-palette'))}
+                    className="mx-2 mt-1 flex items-center gap-2 rounded-lg border border-gray-200 dark:border-base-300 px-3 py-1.5 text-xs text-gray-500 hover:border-blue-500"
+                >
+                    <Search size={12} /> <span className="flex-1 text-left">{t('palette.open', 'Buscar')}</span>
+                    <kbd className="text-[10px] border border-gray-300 dark:border-base-300 rounded px-1">Ctrl K</kbd>
+                </button>
                 <div className="px-4 pt-3 pb-1 flex items-center justify-between text-xs uppercase tracking-wide text-gray-500">
                     {t('central.recent', 'Recentes')}
                     <button onClick={() => setView('chat')} title={t('central.chat.new', 'Nova conversa')} className="p-1 hover:text-blue-500"><Plus size={14} /></button>
@@ -282,7 +294,7 @@ export default function Central() {
                 )}
 
                 {view === 'agent' && (
-                    <AgentPanel projects={overview.projects} draft={agentDraft} onOpenProjects={() => setView('projects')} />
+                    <AgentPanel projects={overview.projects} orq={orq} draft={agentDraft} onOpenProjects={() => setView('projects')} />
                 )}
 
                 {view === 'projects' && (
@@ -290,9 +302,27 @@ export default function Central() {
                         projects={overview.projects}
                         github={overview.github}
                         onChanged={refresh}
-                        onAsk={projectId => { setAgentDraft({ text: '', projectId }); setView('agent'); }}
+                        orq={orq}
+                        onOpen={projectId => setView('project', projectId)}
                         onConnectGithub={() => setView('connections')}
                     />
+                )}
+
+                {view === 'project' && openProject && (
+                    <ProjectPage
+                        key={openProject.id}
+                        project={openProject}
+                        projects={overview.projects}
+                        conversations={overview.conversations}
+                        orq={orq}
+                        draft={agentDraft?.projectId === openProject.id ? agentDraft : null}
+                        onBack={() => setView('projects')}
+                        onOpenChat={id => setView('chat', id)}
+                        onNewChat={projectId => { setDraft({ text: '', projectId, model: defaultModel }); setView('chat'); }}
+                    />
+                )}
+                {view === 'project' && !openProject && overview.projects.length > 0 && (
+                    <div className="p-6 text-sm text-gray-500">{t('central.project.not_found', 'Projeto não encontrado.')}</div>
                 )}
 
                 {view === 'connections' && <ConnectionsPanel github={overview.github} onChanged={refresh} />}

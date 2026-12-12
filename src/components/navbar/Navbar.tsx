@@ -19,8 +19,8 @@ function Navbar() {
 
     // 创建导航项(包含翻译后的标签)
     const navItems: NavItem[] = [
-        { path: '/', label: t('nav.dashboard'), icon: LayoutDashboard, priority: 'high' },
-        { path: '/central', label: t('nav.central', 'Central'), icon: LayoutGrid, priority: 'high' },
+        { path: '/', label: t('nav.central', 'Central'), icon: LayoutGrid, priority: 'high' },
+        { path: '/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard, priority: 'high' },
         { path: '/accounts', label: t('nav.accounts'), icon: Users, priority: 'high' },
         { path: '/native-agents', label: t('nav.native_agents', 'Agentes'), icon: Bot, priority: 'high' },
         { path: '/orchestration', label: t('nav.orchestration', 'Orchestration'), icon: Workflow, priority: 'medium' },

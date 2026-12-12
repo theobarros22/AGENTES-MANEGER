@@ -65,6 +65,8 @@ export interface TaskView {
   candidateLabel?: string;
   teamId?: string;
   questions?: Question[];
+  createdAt?: number;
+  updatedAt?: number;
   decisions: { id: string; sha: string; actor: string; choice: string; at: number }[];
   // get_task only
   diff?: string;

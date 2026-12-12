@@ -9,6 +9,7 @@ import { usePedalModeStore } from '../../stores/usePedalModeStore';
 import { PedalNoticeModal } from '../pedal/PedalNoticeModal';
 import { PedalBanner } from '../pedal/PedalBanner';
 import MiniView from './MiniView';
+import CommandPalette from '../palette/CommandPalette';
 import { Suspense, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isTauri } from '../../utils/env';
@@ -113,6 +114,7 @@ function Layout() {
             <ToastContainer />
             <PedalNoticeModal />
             <Navbar />
+            <CommandPalette />
             <PedalBanner />
             <main className="flex-1 overflow-hidden flex flex-col relative">
                 <Suspense fallback={<PageLoading />}>

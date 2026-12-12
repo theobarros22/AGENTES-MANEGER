@@ -51,7 +51,13 @@ const router = createBrowserRouter([
     errorElement: <RouteErrorPage />,
     children: [
       {
+        // A Central é a tela inicial; o Painel de contas fica em /dashboard.
         index: true,
+        element: <Central />,
+        errorElement: <RouteErrorPage />,
+      },
+      {
+        path: 'dashboard',
         element: <Dashboard />,
         errorElement: <RouteErrorPage />,
       },
