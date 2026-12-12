@@ -327,7 +327,7 @@ impl ProxyToken {
 
     /// Debug/测试专用：校验族级窗口快照与 reset map 的最小截止时间一致。
     /// Release 构建不包含该方法，不会影响线上行为。
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     pub fn assert_quota_state_consistent(&self) {
         for (family, windows) in &self.model_quota_windows {
             if windows.is_empty() {
@@ -343,12 +343,12 @@ impl ProxyToken {
                 .filter(|w| w.is_weekly)
                 .filter_map(|w| w.reset_time)
                 .min();
-            debug_assert_eq!(
+            assert_eq!(
                 self.model_reset_times.get(family).copied(),
                 short_min,
                 "short reset map drifted for family {family}"
             );
-            debug_assert_eq!(
+            assert_eq!(
                 self.model_weekly_reset_times.get(family).copied(),
                 weekly_min,
                 "weekly reset map drifted for family {family}"
