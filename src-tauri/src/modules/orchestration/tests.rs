@@ -1003,3 +1003,41 @@ fn native_team_dev_asks_user_and_native_reviewer_reads_without_edits() {
     );
     *native::TEST_BRIDGE.lock().unwrap() = None;
 }
+
+#[test]
+fn start_recovers_from_leftover_worktree_of_an_interrupted_start() {
+    let (_dir, repo, orch) = fixture();
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Restos", "repoPath": repo,
+               "baseRef": "main", "verifyCommand": "true"}),
+    );
+    let task = call(
+        &orch,
+        json!({"action": "create_task", "projectId": project["id"], "title": "Retomar"}),
+    );
+    let id = task["id"].as_str().unwrap().to_string();
+    // A start that created the worktree and branch but died before recording them.
+    let leftover = orch.root.join("worktrees").join(&id);
+    git::git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            &format!("orq/{id}"),
+            &leftover.to_string_lossy(),
+            "main",
+        ],
+    )
+    .unwrap();
+    assert!(leftover.exists());
+
+    let started = call(&orch, json!({"action": "start", "taskId": id}));
+    assert_eq!(started["stage"], "running");
+    assert_eq!(started["worktree"]["branch"], format!("orq/{id}"));
+    assert_eq!(
+        git::head(&leftover).unwrap(),
+        git::resolve_commit(&repo, "main").unwrap()
+    );
+}
