@@ -42,6 +42,8 @@ pub enum Stage {
     Integrated,
     Uncertain,
     Blocked,
+    /// Candidate of a comparison that lost to the chosen winner. Terminal.
+    Discarded,
 }
 
 impl Stage {
@@ -56,6 +58,7 @@ impl Stage {
             Stage::Integrated => "Integrada",
             Stage::Uncertain => "Vínculo a reconciliar",
             Stage::Blocked => "Bloqueada",
+            Stage::Discarded => "Descartada",
         }
     }
 }
@@ -157,6 +160,12 @@ pub struct Task {
     pub last_reason: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Set when the task is one candidate of a "Comparar agentes" round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison_id: Option<String>,
+    /// Name of the candidate agent inside its comparison (e.g. "Agente A").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub candidate_label: String,
 }
 
 impl Task {
@@ -166,6 +175,35 @@ impl Task {
     pub fn current_delivery_mut(&mut self) -> Option<&mut Delivery> {
         self.deliveries.last_mut()
     }
+}
+
+/// Winner of a comparison: always a task *and* the SHA that was verified and approved.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Winner {
+    pub task_id: String,
+    pub candidate_label: String,
+    pub sha: String,
+    pub decision_id: String,
+    pub actor: String,
+    pub note: String,
+    pub at: i64,
+}
+
+/// "Comparar agentes": the same brief sent to 2–4 candidates. Each candidate is an ordinary
+/// task (own worktree, branch, delivery and clean-checkout verification). The comparison only
+/// groups them and records which verified SHA won.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comparison {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub brief: String,
+    pub task_ids: Vec<String>,
+    pub winner: Option<Winner>,
+    pub created_by: String,
+    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +225,8 @@ pub struct State {
     pub schema_version: u32,
     pub projects: Vec<Project>,
     pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub comparisons: Vec<Comparison>,
     pub events: Vec<Event>,
     pub next_seq: u64,
     /// Idempotency key -> recorded response of the first call.
