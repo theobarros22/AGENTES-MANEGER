@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { Bot, ExternalLink, GitBranch, GitCompare, Users } from 'lucide-react';
+import { Bot, ExternalLink, GitBranch, GitCompare, Split, Users } from 'lucide-react';
 import { ACTIVE, call, NextAction, Question, short, STAGE_STYLE, TaskView } from '../orchestration/shared';
 import { QuestionCard } from '../orchestration/Questions';
 import { errorText, ProjectView } from './api';
@@ -14,6 +14,8 @@ interface Props {
     draft?: { text: string; projectId: string | null } | null;
     /** Na página do projeto: o formulário e a lista ficam presos a ele. */
     fixedProjectId?: string;
+    /** Pedido de fora para abrir uma tarefa (ex.: parte de uma divisão). */
+    focus?: { taskId: string; at: number } | null;
     onOpenProjects: () => void;
 }
 
@@ -45,7 +47,7 @@ function DiffView({ diff }: { diff: string }) {
  * comparando ou uma equipe. Cada pedido vira tarefa da orquestração (worktree própria, teste no
  * checkout limpo do SHA entregue e aprovação presa a esse SHA).
  */
-export default function AgentPanel({ projects, orq, draft, fixedProjectId, onOpenProjects }: Props) {
+export default function AgentPanel({ projects, orq, draft, fixedProjectId, focus, onOpenProjects }: Props) {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const gitProjects = projects.filter(p => p.is_git && p.exists);
@@ -58,6 +60,11 @@ export default function AgentPanel({ projects, orq, draft, fixedProjectId, onOpe
 
     useEffect(() => { if (draft?.projectId) setProjectId(draft.projectId); }, [draft]);
     useEffect(() => { if (fixedProjectId) setProjectId(fixedProjectId); }, [fixedProjectId]);
+    useEffect(() => {
+        if (!focus) return;
+        setSelectedId(focus.taskId);
+        document.getElementById('central-task-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, [focus]);
     useEffect(() => {
         if (!projectId && gitProjects[0]) setProjectId(gitProjects[0].id);
     }, [gitProjects, projectId]);
@@ -162,7 +169,7 @@ export default function AgentPanel({ projects, orq, draft, fixedProjectId, onOpe
                 {error && <div className="text-sm text-red-500">{error}</div>}
             </section>
 
-            <section className="grid gap-4 lg:grid-cols-[320px_1fr]">
+            <section id="central-task-detail" className="grid gap-4 lg:grid-cols-[320px_1fr]">
                 <div className="space-y-1">
                     <div className="text-xs uppercase tracking-wide text-gray-500 px-1 pb-1">{t('central.agent.tasks', 'Tarefas')}</div>
                     {visibleTasks.length === 0 && <div className="text-sm text-gray-500 px-1">{t('central.agent.no_tasks', 'Nenhuma tarefa ainda.')}</div>}
@@ -174,6 +181,7 @@ export default function AgentPanel({ projects, orq, draft, fixedProjectId, onOpe
                         >
                             <div className="flex items-center gap-2">
                                 {task.comparisonId && <GitCompare size={12} className="text-gray-500 shrink-0" aria-label={t('central.agent.mode_compare', 'Comparar')} />}
+                                {task.splitId && <Split size={12} className="text-gray-500 shrink-0" aria-label={t('central.agent.mode_split', 'Dividir')} />}
                                 {task.teamId && <Users size={12} className="text-gray-500 shrink-0" aria-label={t('central.agent.mode_team', 'Equipe')} />}
                                 <span className="flex-1 truncate text-sm text-gray-900 dark:text-gray-100">{task.candidateLabel ? `${task.candidateLabel} · ` : ''}{task.title}</span>
                                 <span className={`text-[10px] px-1.5 py-0.5 rounded ${STAGE_STYLE[task.stage]}`}>{task.stageLabel}</span>

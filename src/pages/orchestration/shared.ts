@@ -64,6 +64,7 @@ export interface TaskView {
   comparisonId?: string;
   candidateLabel?: string;
   teamId?: string;
+  splitId?: string;
   questions?: Question[];
   quotaPauses?: QuotaPause[];
   createdAt?: number;
@@ -147,3 +148,24 @@ export const ACTIVE: Stage[] = ['running', 'verifying', 'team_review'];
 export const short = (sha?: string | null) => (sha ? sha.slice(0, 10) : '—');
 export const call = <T,>(payload: Record<string, unknown>) => invoke<T>('orchestration_command', { payload });
 
+
+/** "Dividir": partes feitas por agentes diferentes e juntadas numa tarefa de integração. */
+export type SplitStatus =
+  | 'planning' | 'plan_error' | 'working' | 'ready_to_merge' | 'merging' | 'verifying'
+  | 'in_review' | 'approved' | 'integrated' | 'conflict' | 'integration_failed';
+
+export interface SplitView {
+  id: string;
+  projectId: string;
+  title: string;
+  brief: string;
+  planner: string;
+  workers: string[];
+  planStatus: string;
+  planNote: string;
+  mergeNote: string;
+  status: SplitStatus;
+  createdAt: number;
+  parts: { index: number; title: string; brief: string; executor: string; taskId: string | null; stage: Stage | null; stageLabel: string | null; sha: string | null; done: boolean }[];
+  integration: { taskId: string; stage: Stage; stageLabel: string; sha: string | null; reason: string } | null;
+}

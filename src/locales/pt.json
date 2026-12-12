@@ -3188,7 +3188,12 @@
             "one_at_a_time": "O supervisor roda um agente por vez; os outros esperam a vez.",
             "remove_agent": "Tirar este agente",
             "reviewer": "Revisor",
-            "submit_many": "Enviar aos agentes"
+            "submit_many": "Enviar aos agentes",
+            "mode_split": "Dividir",
+            "mode_split_hint": "O primeiro agente divide a tarefa; cada parte vai para um agente e o app junta e testa tudo",
+            "parts": "Dividir em até",
+            "parts_suffix": "partes. No fim, as partes são juntadas num branch e o teste do projeto roda no resultado.",
+            "planner": "Planeja e faz"
         },
         "browser": {
             "add_this": "Adicionar esta pasta",
@@ -3263,6 +3268,26 @@
                 "task_done_desc": "Entregou e a verificação começou. Vem logo antes do resultado.",
                 "test": "Teste"
             }
+        },
+        "split": {
+            "integration": "Integração das partes",
+            "merge": "Juntar as partes",
+            "part": "Parte",
+            "planner": "Planejador",
+            "progress": "{{done}} de {{total}} partes verificadas",
+            "replan": "Planejar de novo",
+            "status_approved": "Resultado aprovado",
+            "status_conflict": "Conflito ao juntar",
+            "status_failed": "O resultado junto não passou no teste",
+            "status_integrated": "Integrado",
+            "status_merging": "Juntando as partes",
+            "status_plan_error": "O plano falhou",
+            "status_planning": "Planejando as partes",
+            "status_ready": "Partes prontas para juntar",
+            "status_review": "Resultado junto aguardando sua revisão",
+            "status_verifying": "Testando o resultado junto",
+            "status_working": "Agentes trabalhando nas partes",
+            "title": "Tarefas divididas"
         }
     },
     "orchestration": {
