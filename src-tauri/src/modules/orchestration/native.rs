@@ -15,8 +15,7 @@ use std::time::{Duration, Instant};
 pub const PROVIDERS: [&str; 2] = ["claude", "codex"];
 const POLL: Duration = Duration::from_secs(2);
 const SUMMARY_MAX: usize = 2_000;
-
-/// Start of every quota-stop reason (also matched by the phone notices).
+/// Início fixo da mensagem de parada por limite de uso; os avisos no celular a reconhecem.
 pub const QUOTA_MARK: &str = "Limite de uso da assinatura";
 
 /// The account of the service ran out of quota during a run.

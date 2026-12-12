@@ -1375,6 +1375,115 @@ fi
     assert_eq!(review["attempt"], 1);
 }
 
+/// Avisos no celular: as transições reais geram só status curto, na ordem certa, sem a saída
+/// do executor nem segredos; pergunta e limite de uso viram os avisos próprios.
+#[test]
+fn phone_notices_follow_real_transitions_without_code_or_secrets() {
+    use crate::modules::notifications::message::EventKind;
+    let leaky = format!(
+        "echo 'segredo sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA e diff --git a/x' >&2\n{EXECUTOR}"
+    );
+    let (_dir, repo, orch) = fixture();
+    let project = call(
+        &orch,
+        json!({"action": "create_project", "name": "Projeto Celular", "repoPath": repo,
+               "baseRef": "main", "verifyCommand": VERIFY, "executorCommand": leaky}),
+    );
+    let task = call(
+        &orch,
+        json!({"action": "create_task", "projectId": project["id"], "title": "Ajustar valor do celular"}),
+    );
+    let id = task["id"].as_str().unwrap().to_string();
+    call(&orch, json!({"action": "start", "taskId": id}));
+    wait_stage(&orch, &id, "fixing");
+    call(
+        &orch,
+        json!({"action": "retry", "taskId": id, "attempt": 1}),
+    );
+    wait_stage(&orch, &id, "in_review");
+
+    let mine = |kinds_only: bool| -> Vec<crate::modules::notifications::message::Notice> {
+        let sink = crate::modules::notifications::TEST_SINK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        sink.iter()
+            .filter(|n| n.dedupe_key.starts_with(&id))
+            .filter(|n| !kinds_only || n.kind != EventKind::Test)
+            .cloned()
+            .collect()
+    };
+    let notices = mine(true);
+    let kinds: Vec<EventKind> = notices.iter().map(|n| n.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            EventKind::TaskDone,
+            EventKind::VerifyFailed,
+            EventKind::TaskDone,
+            EventKind::ReadyForApproval
+        ]
+    );
+    for n in &notices {
+        let r = n.render();
+        let all = format!("{}\n{}", r.title, r.body);
+        assert!(all.contains("Projeto: Projeto Celular"), "{all}");
+        assert!(all.contains("Tarefa: Ajustar valor do celular"), "{all}");
+        for banned in ["sk-ant", "diff --git", "value.txt", "SHA"] {
+            assert!(!all.contains(banned), "vazou {banned}: {all}");
+        }
+    }
+    assert!(notices[1].detail.contains("Tentativa 1 de"));
+
+    // Pergunta do agente: vira aviso com a pergunta limpa (sem bloco de código nem token).
+    {
+        let mut state = orch.lock_state();
+        let idx = Orchestrator::task_idx(&state, &id).unwrap();
+        Orchestrator::ask_user(
+            &mut state,
+            idx,
+            0,
+            None,
+            2,
+            "Posso trocar a chave ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 aqui?\n```rust\nfn main() {}\n```".into(),
+            vec!["Sim".into(), "Não".into()],
+            Stage::Running,
+        );
+    }
+    let last = mine(true).pop().unwrap();
+    assert_eq!(last.kind, EventKind::WaitingUser);
+    assert!(
+        last.detail
+            .contains("Implementador perguntou: Posso trocar a chave [oculto] aqui?"),
+        "{}",
+        last.detail
+    );
+    assert!(last.detail.contains("Opções: Sim / Não"));
+    assert!(!last.detail.contains("fn main"));
+
+    // Limite de uso: reconhecido pelo texto fixo do executor nativo, sem repetir o motivo.
+    let state = orch.lock_state();
+    let idx = Orchestrator::task_idx(&state, &id).unwrap();
+    let reason = format!("{} claude atingido. tail: segredo", native::QUOTA_MARK);
+    let n = notify::notice_for(&state, idx, Stage::Running, Stage::Fixing, &reason).unwrap();
+    assert_eq!(n.kind, EventKind::Quota);
+    assert!(!n.detail.contains("segredo"));
+    let paused =
+        notify::notice_for(&state, idx, Stage::Running, Stage::QuotaPaused, &reason).unwrap();
+    assert!(paused.detail.contains("pausada"));
+    let resumed = notify::notice_for(
+        &state,
+        idx,
+        Stage::QuotaPaused,
+        Stage::Running,
+        "Retomada após a cota",
+    )
+    .unwrap();
+    assert_eq!(resumed.kind, EventKind::Quota);
+    assert!(resumed.detail.contains("retomada"));
+    // Transições sem interesse não geram aviso.
+    assert!(notify::notice_for(&state, idx, Stage::Queued, Stage::Running, "x").is_none());
+}
+
 #[test]
 fn start_recovers_from_leftover_worktree_of_an_interrupted_start() {
     let (_dir, repo, orch) = fixture();
