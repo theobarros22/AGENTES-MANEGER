@@ -3180,7 +3180,12 @@
             "one_at_a_time": "The supervisor runs one agent at a time; the others wait their turn.",
             "remove_agent": "Remove this agent",
             "reviewer": "Reviewer",
-            "submit_many": "Send to the agents"
+            "submit_many": "Send to the agents",
+            "mode_split": "Split",
+            "mode_split_hint": "The first agent splits the task; each part goes to an agent and the app merges and tests everything",
+            "parts": "Split into up to",
+            "parts_suffix": "parts. At the end the parts are merged into one branch and the project check runs on the result.",
+            "planner": "Plans and works"
         },
         "project": {
             "back": "All projects",
@@ -3197,6 +3202,26 @@
             "empty": "No subfolders.",
             "scan_here": "Find repositories here",
             "up": "Parent folder"
+        },
+        "split": {
+            "integration": "Merged parts",
+            "merge": "Merge the parts",
+            "part": "Part",
+            "planner": "Planner",
+            "progress": "{{done}} of {{total}} parts verified",
+            "replan": "Plan again",
+            "status_approved": "Result approved",
+            "status_conflict": "Conflict while merging",
+            "status_failed": "The merged result failed the check",
+            "status_integrated": "Integrated",
+            "status_merging": "Merging the parts",
+            "status_plan_error": "The plan failed",
+            "status_planning": "Planning the parts",
+            "status_ready": "Parts ready to merge",
+            "status_review": "Merged result waiting for your review",
+            "status_verifying": "Testing the merged result",
+            "status_working": "Agents working on the parts",
+            "title": "Split tasks"
         }
     },
     "orchestration": {
